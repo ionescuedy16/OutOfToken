@@ -1,6 +1,7 @@
 ---
 schema_version: 1
-relationship: "standalone"
+match_verified: true
+relationship: "pending_ideas"
 ---
 
-aplicatia sa aiba colaborare cu wolt si sa poti comanda wolt direct din aplicatia bp
+vreau in aplicatia bp, o sectiune unde pot adauga reclame de la partenerii nostri

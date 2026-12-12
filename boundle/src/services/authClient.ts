@@ -2,19 +2,36 @@ import { apiUrl } from './apiBase';
 import type { Account, Invitation, UserRole } from '../types';
 
 const SESSION_STORAGE_KEY = 'boundle_session_token_v1';
+const REMEMBERED_EMAIL_KEY = 'boundle_remembered_email_v1';
+
+export function getRememberedEmail(): string {
+  try {
+    return localStorage.getItem(REMEMBERED_EMAIL_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 
 function getStoredToken(): string | null {
   try {
-    return localStorage.getItem(SESSION_STORAGE_KEY);
+    return localStorage.getItem(SESSION_STORAGE_KEY) || sessionStorage.getItem(SESSION_STORAGE_KEY);
   } catch {
     return null;
   }
 }
 
-function setStoredToken(token: string | null) {
+function setStoredToken(token: string | null, rememberMe = true) {
   try {
-    if (token) localStorage.setItem(SESSION_STORAGE_KEY, token);
-    else localStorage.removeItem(SESSION_STORAGE_KEY);
+    if (!token) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    } else if (rememberMe) {
+      localStorage.setItem(SESSION_STORAGE_KEY, token);
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
   } catch {
     // ignore storage errors
   }
@@ -37,16 +54,29 @@ async function parseJson<T>(res: Response): Promise<T> {
 }
 
 export async function fetchCurrentUser(): Promise<Account | null> {
-  const res = await fetch(apiUrl('/api/auth/me'), {
-    credentials: 'include',
-    headers: authHeaders(),
-  });
-  if (!res.ok) return null;
-  const data = (await res.json()) as { user?: Account | null };
-  return data.user ?? null;
+  // Retry briefly while the silent local Vite server finishes booting on desktop cold start
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const res = await fetch(apiUrl('/api/auth/me'), {
+        credentials: 'include',
+        headers: authHeaders(),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { user?: Account | null };
+      return data.user ?? null;
+    } catch {
+      if (attempt === 9) return null;
+      await new Promise((r) => setTimeout(r, 450));
+    }
+  }
+  return null;
 }
 
-export async function loginAccount(email: string, password: string): Promise<Account> {
+export async function loginAccount(
+  email: string,
+  password: string,
+  rememberMe = true
+): Promise<Account> {
   const res = await fetch(apiUrl('/api/auth/login'), {
     method: 'POST',
     credentials: 'include',
@@ -54,7 +84,13 @@ export async function loginAccount(email: string, password: string): Promise<Acc
     body: JSON.stringify({ email, password }),
   });
   const data = await parseJson<{ user: Account; token?: string }>(res);
-  if (data.token) setStoredToken(data.token);
+  if (data.token) setStoredToken(data.token, rememberMe);
+  try {
+    if (rememberMe) localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim());
+    else localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+  } catch {
+    // ignore
+  }
   return data.user;
 }
 

@@ -29,9 +29,10 @@ function Roads() {
     const out: { g: THREE.BufferGeometry; color: string; y: number }[] = [];
     for (const r of LAYOUT.roads) {
       const pts = r.points.map((p) => w(p));
-      out.push({ g: ribbonGeometry(pts, r.width * 0.5 * (r.kind === 'national' ? 1 : 1), 0.09), color: '#3b3f4a', y: 0 });
-      if (r.kind === 'national') out.push({ g: ribbonGeometry(pts, 0.3, 0.12), color: '#f5f5f5', y: 0 });
-      else out.push({ g: ribbonGeometry(pts, r.width * 0.5 + 1.6, 0.075), color: '#c9c2b4', y: 0 });
+      // Layers are spaced >= 5 cm apart: the depth buffer cannot separate 1-2 cm at overview distances.
+      out.push({ g: ribbonGeometry(pts, r.width * 0.5, 0.16), color: '#3b3f4a', y: 0 });
+      if (r.kind === 'national') out.push({ g: ribbonGeometry(pts, 0.3, 0.22), color: '#f5f5f5', y: 0 });
+      else out.push({ g: ribbonGeometry(pts, r.width * 0.5 + 1.6, 0.1), color: '#c9c2b4', y: 0 });
     }
     return out;
   }, []);

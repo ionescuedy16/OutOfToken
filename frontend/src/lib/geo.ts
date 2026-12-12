@@ -113,7 +113,8 @@ export function ribbonGeometry(points: [number, number][], width: number, y = 0)
     uv.push(acc, 0, acc, 1);
     if (i < points.length - 1) {
       const k = i * 2;
-      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+      // Counter-clockwise seen from above (+Y) so the strip faces up; front-side materials cull the reverse.
+      idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
     }
   }
   const g = new THREE.BufferGeometry();

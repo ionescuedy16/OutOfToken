@@ -15,36 +15,96 @@ import {
   Medical, Planets, PavilionTent, Plaza, Rink, Store, Toilet, Zipline,
 } from './Structures';
 
+/**
+ * Paving per path kind. Heights sit well above the ground layers (0.02–0.06 m): with near=0.5 the depth
+ * buffer resolves only ~2 cm at typical camera distances, so 1 cm offsets z-fight and the paths vanish.
+ * Overlays (heatmap, flows) start at 0.28 m, so everything here stays below 0.25 m.
+ */
+const PAVING: Record<string, { color: string; rank: number }> = {
+  promenade: { color: '#d39a7c', rank: 3 },
+  plaza: { color: '#e0b49a', rank: 2 },
+  path: { color: '#b8aea0', rank: 1 },
+  trail: { color: '#a8865e', rank: 0 },
+};
+const CURB_COLOR = '#4a4038';
+const CURB_EXTRA = 1.6; // metres of curb visible around each strip (0.8 per side)
+const Y_CURB = 0.12, Y_PROM_AREA = 0.15, Y_PAVE = 0.18, Y_STRIPE = 0.21;
+
+function merge(parts: THREE.BufferGeometry[]) {
+  if (!parts.length) return new THREE.BufferGeometry();
+  const flat = parts.map((p) => {
+    if (p.attributes.uv) p.deleteAttribute('uv');
+    if (p.attributes.normal) p.deleteAttribute('normal');
+    return p.index ? p.toNonIndexed() : p;
+  });
+  const merged = mergeGeometries(flat);
+  merged.computeVertexNormals();
+  parts.forEach((p) => p.dispose());
+  flat.forEach((p) => p.dispose());
+  return merged;
+}
+
+function disc(p: Px, r: number, y: number) {
+  const c = new THREE.CircleGeometry(r, 20);
+  c.rotateX(-Math.PI / 2);
+  const [x, z] = w(p);
+  c.translate(x, y, z);
+  return c;
+}
+
 export function PathPaving({ layout }: { layout: LayoutDoc }) {
-  const geom = useMemo(() => {
+  const promenade = layout.zones.find((z) => z.id === 'promenade');
+  const built = useMemo(() => {
     const idx = new Map(layout.pathways.nodes.map((n) => [n.id, n]));
-    const parts: THREE.BufferGeometry[] = [];
-    const widest = new Map<string, number>();
+    const curb: THREE.BufferGeometry[] = [];
+    const stripes: THREE.BufferGeometry[] = [];
+    const byKind = new Map<string, THREE.BufferGeometry[]>();
+    const widest = new Map<string, { width: number; kind: string }>();
+    const kindOf = (k: string) => (PAVING[k] ? k : 'path');
+    const note = (id: string, width: number, kind: string) => {
+      const cur = widest.get(id);
+      if (!cur || PAVING[kind].rank > PAVING[cur.kind].rank || (kind === cur.kind && width > cur.width)) widest.set(id, { width, kind });
+    };
     for (const e of layout.pathways.edges) {
       const a = idx.get(e[0]), b = idx.get(e[1]);
       if (!a || !b) continue;
-      const g = ribbonGeometry([w(a.p), w(b.p)], e[2], 0);
-      g.deleteAttribute('uv'); g.deleteAttribute('normal');
-      parts.push(g);
-      widest.set(e[0], Math.max(widest.get(e[0]) ?? 0, e[2]));
-      widest.set(e[1], Math.max(widest.get(e[1]) ?? 0, e[2]));
+      const kind = kindOf(e[3]);
+      const pts = [w(a.p), w(b.p)];
+      curb.push(ribbonGeometry(pts, e[2] + CURB_EXTRA, Y_CURB));
+      if (!byKind.has(kind)) byKind.set(kind, []);
+      byKind.get(kind)!.push(ribbonGeometry(pts, e[2], Y_PAVE));
+      if (kind === 'promenade') stripes.push(ribbonGeometry(pts, 1.2, Y_STRIPE));
+      note(e[0], e[2], kind);
+      note(e[1], e[2], kind);
     }
     for (const n of layout.pathways.nodes) {
-      const r = (widest.get(n.id) ?? 4) / 2;
-      const c = new THREE.CircleGeometry(r, 16);
-      c.rotateX(-Math.PI / 2);
-      const [x, z] = w(n.p);
-      c.translate(x, 0, z);
-      c.deleteAttribute('uv'); c.deleteAttribute('normal');
-      parts.push(c);
+      const info = widest.get(n.id);
+      if (!info) continue;
+      const r = info.width / 2;
+      curb.push(disc(n.p, r + CURB_EXTRA / 2, Y_CURB));
+      byKind.get(info.kind)!.push(disc(n.p, r, Y_PAVE));
     }
-    const merged = parts.length ? mergeGeometries(parts.map((p) => p.index ? p.toNonIndexed() : p)) : new THREE.BufferGeometry();
-    merged.computeVertexNormals();
-    parts.forEach((p) => p.dispose());
-    return merged;
+    return {
+      curb: merge(curb),
+      stripes: merge(stripes),
+      kinds: [...byKind.entries()].map(([kind, parts]) => ({ kind, geom: merge(parts) })),
+    };
   }, [layout.pathways]);
-  useEffect(() => () => geom.dispose(), [geom]);
-  return <mesh geometry={geom} position-y={0.055} material={mat('#dccfb4', { rough: 0.9 })} receiveShadow />;
+  const promArea = useMemo(() => (promenade ? flatGeometry(promenade.polygon) : null), [promenade]);
+  useEffect(() => () => {
+    built.curb.dispose(); built.stripes.dispose(); built.kinds.forEach((k) => k.geom.dispose());
+  }, [built]);
+  useEffect(() => () => promArea?.dispose(), [promArea]);
+  return (
+    <group>
+      <mesh geometry={built.curb} material={mat(CURB_COLOR, { rough: 0.95 })} receiveShadow />
+      {promArea && <mesh geometry={promArea} position-y={Y_PROM_AREA} material={mat('#e6c3ad', { rough: 0.9 })} receiveShadow />}
+      {built.kinds.map(({ kind, geom }) => (
+        <mesh key={kind} geometry={geom} material={mat(PAVING[kind].color, { rough: 0.85, emissive: PAVING[kind].color, ei: 0.08 })} receiveShadow />
+      ))}
+      <mesh geometry={built.stripes} material={mat('#f5e1d3', { rough: 0.8, emissive: '#f5e1d3', ei: 0.15 })} />
+    </group>
+  );
 }
 
 function stallsFor(zones: Zone[], detail: number) {

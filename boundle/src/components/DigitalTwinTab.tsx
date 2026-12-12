@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   Box,
   CalendarSync,
   Eye,
@@ -6,6 +7,8 @@ import {
   LayoutGrid,
   Map as MapIcon,
   Moon,
+  Music,
+  PanelLeft,
   PencilRuler,
   RotateCcw,
   Search,
@@ -18,6 +21,7 @@ import {
   Component,
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -34,18 +38,25 @@ import { SimulationMetrics } from '../digital-twin/components/SimulationMetrics'
 import { SimulationTimeline } from '../digital-twin/components/SimulationTimeline';
 import { ZoneDetailsPanel } from '../digital-twin/components/ZoneDetailsPanel';
 import { disposeAllShared } from '../digital-twin/lib/materials';
-import { CATEGORY_LABEL } from '../digital-twin/lib/simUtils';
+import { CATEGORY_LABEL, relStep } from '../digital-twin/lib/simUtils';
 import type { Lineup, Performance as TwinPerformance } from '../digital-twin/lib/types';
 import { SAMPLE_LINEUP, useStore } from '../digital-twin/state/store';
-import type { WorkspaceFestivalLab } from '../types';
+import type { LineupIteration, WorkspaceArtistRef, WorkspaceFestivalLab } from '../types';
 
 const NibiruScene = lazy(() => import('../digital-twin/components/NibiruScene'));
 
 const NIBIRU_STAGES = ['arena', 'center_stage', 'piateta'] as const;
+const NIBIRU_STAGE_LABELS: Record<string, string> = {
+  arena: 'Arena',
+  center_stage: 'Center Stage',
+  piateta: 'Piațeta',
+};
 
 interface DigitalTwinTabProps {
   workspaceName: string;
   lab: WorkspaceFestivalLab;
+  onSelectIteration?: (iterationId: string) => void;
+  onGoToOptimizer?: () => void;
 }
 
 class SceneBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
@@ -96,7 +107,7 @@ function ZoneSearch() {
     <div className="search">
       <Search size={14} />
       <input
-        placeholder="Search zones (e.g. Arena, roată, Lidl)…"
+        placeholder="Search zones (Arena, Center Stage, Piațeta, roată)…"
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
@@ -143,36 +154,23 @@ function clampSimClock(startMin: number, endMin: number): { start: string; end: 
   return { start: fmtClock(s), end: fmtClock(e) };
 }
 
-export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
-  const init = useStore((s) => s.init);
-  const runSimulation = useStore((s) => s.runSimulation);
-  const rightPanel = useStore((s) => s.rightPanel);
-  const editMode = useStore((s) => s.editMode);
-  const dayMode = useStore((s) => s.dayMode);
-  const simSource = useStore((s) => s.simSource);
-  const simError = useStore((s) => s.simError);
-  const backendOnline = useStore((s) => s.backendOnline);
-  const sim = useStore((s) => s.activeSim());
-  const compare = useStore((s) => s.compare);
-  const force2D = useStore((s) => s.force2D);
-  const viewScenario = useStore((s) => s.viewScenario);
-  const diffView = useStore((s) => s.diffView);
-  const layoutName = useStore((s) => s.layout.name);
-  const layoutDirty = useStore((s) => s.layoutDirty);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [gl] = useState(() => webglAvailable());
+function mapStageToNibiru(rawStage: string, stageMap: Map<string, string>): string {
+  const norm = rawStage.toLowerCase();
+  if (norm.includes('main') || norm.includes('arena')) return 'arena';
+  if (norm.includes('2') || norm.includes('center')) return 'center_stage';
+  if (norm.includes('3') || norm.includes('piat') || norm.includes('piaț')) return 'piateta';
+  if (!stageMap.has(rawStage)) {
+    stageMap.set(rawStage, NIBIRU_STAGES[stageMap.size % NIBIRU_STAGES.length]);
+  }
+  return stageMap.get(rawStage)!;
+}
 
-  useEffect(() => {
-    void init();
-    return () => {
-      useStore.setState({ playing: false });
-      disposeAllShared();
-    };
-  }, [init]);
-
-  const activeIteration =
-    lab.iterations.find((it) => it.id === lab.activeIterationId) ?? lab.iterations[0];
-  const rawResult = activeIteration?.result as Record<string, unknown> | null | undefined;
+function buildLineupFromIteration(
+  workspaceName: string,
+  iteration: LineupIteration,
+  artistMap: Map<string, WorkspaceArtistRef>
+): { lineup: Lineup; mode: 'optimized' | 'selected' } | null {
+  const rawResult = iteration.result as Record<string, unknown> | null | undefined;
   const paretoObj = rawResult?.pareto as
     | { pareto_front?: Array<Record<string, unknown>>; recommended_profile?: string | null }
     | undefined;
@@ -191,53 +189,197 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
     if (ex.performance_id) explanationByArtist.set(String(ex.performance_id), ex);
     if (ex.artist_id) explanationByArtist.set(String(ex.artist_id), ex);
   }
-  const hasOptimizedSchedule = Array.isArray(rawSchedule) && rawSchedule.length > 0;
 
-  const handleSyncFromOptimizer = () => {
-    if (!hasOptimizedSchedule || !rawSchedule) return;
+  if (Array.isArray(rawSchedule) && rawSchedule.length > 0) {
     const stageMap = new Map<string, string>();
     const mapped: TwinPerformance[] = rawSchedule.slice(0, 12).map((slot, idx) => {
-      const rawStage = String(slot.stage_id ?? slot.stage_name ?? `stage_${idx % 3}`);
-      if (!stageMap.has(rawStage)) {
-        stageMap.set(rawStage, NIBIRU_STAGES[stageMap.size % NIBIRU_STAGES.length]);
-      }
-      const stageId = stageMap.get(rawStage)!;
-      const startMin = Number(slot.start_minute ?? 1260);
-      const endMin = Number(slot.end_minute ?? startMin + 60);
+      const rawStage = String(slot.stage_name ?? slot.stage_id ?? `stage_${idx % 3}`);
+      const stageId = mapStageToNibiru(rawStage, stageMap);
+      const startMin = Number(slot.start_minute ?? 1200 + idx * 55);
+      const endMin = Number(slot.end_minute ?? startMin + 55);
       const { start, end } = clampSimClock(startMin, endMin);
       const ex =
         explanationByArtist.get(String(slot.performance_id ?? '')) ??
         explanationByArtist.get(String(slot.artist_id ?? ''));
+      const artistRef = artistMap.get(String(slot.artist_id ?? ''));
       const peak = Number(
-        slot.peak_crowd ?? ex?.peak_demand ?? slot.mean_crowd ?? ex?.expected_demand ?? 15000
+        slot.peak_crowd ?? ex?.peak_demand ?? slot.mean_crowd ?? ex?.expected_demand ?? 0
       );
-      const popularity = Math.max(25, Math.min(98, Math.round((peak / 40000) * 100)));
+      const popularity =
+        peak > 0
+          ? Math.max(35, Math.min(98, Math.round((peak / 32000) * 100)))
+          : Math.max(55, 92 - idx * 8);
       return {
-        id: `opt_${idx + 1}`,
+        id: `opt_${iteration.id}_${idx + 1}`,
         artist: String(
-          slot.artist_name ?? ex?.artist_name ?? slot.artist_id ?? `Artist ${idx + 1}`
+          slot.artist_name ??
+            ex?.artist_name ??
+            artistRef?.name ??
+            slot.artist_id ??
+            `Artist ${idx + 1}`
         ).slice(0, 80),
         stageId,
         start,
         end,
         popularity,
-        genre: 'festival',
+        genre: artistRef?.genres?.[0] ?? 'festival',
+      };
+    });
+    return {
+      mode: 'optimized',
+      lineup: {
+        id: `bp-opt-${iteration.id}`,
+        name: `${workspaceName} · ${iteration.name} (Optimized)`,
+        provenance: 'SIMULATED',
+        note: 'Auto-synced from Pareto Lineup Optimizer onto NIBIRU stages.',
+        performances: mapped,
+      },
+    };
+  }
+
+  // Fallback: map selected artists from this iteration even before optimization is run
+  if (iteration.artistIds.length > 0) {
+    const resolved = iteration.artistIds.map(
+      (id) => artistMap.get(id) ?? { id, name: id, country: 'RO', genres: [] as string[], addedAt: '' }
+    );
+
+    // Stagger evening slots so headliner peaks at 22:00 on Arena, others fill earlier/parallel slots
+    const defaultSlots: Array<{ stageId: string; startMin: number; endMin: number }> = [
+      { stageId: 'arena', startMin: 22 * 60, endMin: 23 * 60 + 20 },
+      { stageId: 'arena', startMin: 20 * 60 + 15, endMin: 21 * 60 + 25 },
+      { stageId: 'center_stage', startMin: 21 * 60, endMin: 22 * 60 },
+      { stageId: 'piateta', startMin: 19 * 60 + 30, endMin: 20 * 60 + 30 },
+      { stageId: 'center_stage', startMin: 23 * 60, endMin: 24 * 60 },
+      { stageId: 'piateta', startMin: 22 * 60 + 15, endMin: 23 * 60 + 15 },
+    ];
+
+    const mapped: TwinPerformance[] = resolved.slice(0, 12).map((artist, idx) => {
+      const slot = defaultSlots[idx % defaultSlots.length];
+      const { start, end } = clampSimClock(slot.startMin, slot.endMin);
+      return {
+        id: `sel_${iteration.id}_${idx + 1}`,
+        artist: artist.name.slice(0, 80),
+        stageId: slot.stageId,
+        start,
+        end,
+        popularity: Math.max(52, 92 - idx * 8),
+        genre: artist.genres?.[0] ?? 'festival',
       };
     });
 
-    const syncedLineup: Lineup = {
-      id: `bp-${activeIteration.id}`,
-      name: `${workspaceName} · ${activeIteration.name}`,
-      provenance: 'SIMULATED',
-      note: 'Synced from Beach, Please! Lineup Optimizer onto NIBIRU stages.',
-      performances: mapped.length > 0 ? mapped : SAMPLE_LINEUP.performances,
+    return {
+      mode: 'selected',
+      lineup: {
+        id: `bp-sel-${iteration.id}`,
+        name: `${workspaceName} · ${iteration.name} (Draft Lineup)`,
+        provenance: 'SIMULATED',
+        note: 'Auto-synced from selected workspace artists onto NIBIRU stages.',
+        performances: mapped,
+      },
     };
-    useStore.setState({ lineup: syncedLineup, lineupDirty: true });
-    void runSimulation({ lineup: syncedLineup });
-  };
+  }
+
+  return null;
+}
+
+export function DigitalTwinTab({
+  workspaceName,
+  lab,
+  onSelectIteration,
+  onGoToOptimizer,
+}: DigitalTwinTabProps) {
+  const init = useStore((s) => s.init);
+  const runSimulation = useStore((s) => s.runSimulation);
+  const rightPanel = useStore((s) => s.rightPanel);
+  const editMode = useStore((s) => s.editMode);
+  const dayMode = useStore((s) => s.dayMode);
+  const simSource = useStore((s) => s.simSource);
+  const simError = useStore((s) => s.simError);
+  const simBusy = useStore((s) => s.simBusy);
+  const backendOnline = useStore((s) => s.backendOnline);
+  const sim = useStore((s) => s.activeSim());
+  const lineup = useStore((s) => s.lineup);
+  const compare = useStore((s) => s.compare);
+  const force2D = useStore((s) => s.force2D);
+  const viewScenario = useStore((s) => s.viewScenario);
+  const diffView = useStore((s) => s.diffView);
+  const layoutName = useStore((s) => s.layout.name);
+  const layoutDirty = useStore((s) => s.layoutDirty);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [gl] = useState(() => webglAvailable());
+  const [showSidebar, setShowSidebar] = useState(true);
+  const [useSample, setUseSample] = useState(false);
+  const lastSyncSig = useRef<string>('');
+
+  const artistMap = useMemo(
+    () => new Map<string, WorkspaceArtistRef>(lab.researchedArtists.map((a) => [a.id, a])),
+    [lab.researchedArtists]
+  );
+
+  const activeIteration =
+    lab.iterations.find((it) => it.id === lab.activeIterationId) ?? lab.iterations[0];
+
+  const builtLineup = useMemo(
+    () =>
+      activeIteration
+        ? buildLineupFromIteration(workspaceName, activeIteration, artistMap)
+        : null,
+    [workspaceName, activeIteration, artistMap]
+  );
+
+  const syncLineupToMap = useCallback(
+    (target: { lineup: Lineup; mode: 'optimized' | 'selected' } | null, forceSample = false) => {
+      if (forceSample || !target) {
+        const sampleCopy = JSON.parse(JSON.stringify(SAMPLE_LINEUP)) as Lineup;
+        useStore.setState({ lineup: sampleCopy, lineupDirty: false });
+        void runSimulation({ lineup: sampleCopy });
+        return;
+      }
+      useStore.setState({ lineup: target.lineup, lineupDirty: true });
+      void runSimulation({ lineup: target.lineup });
+      // Jump playhead to the first synced performance so crowd immediately flocks to the stages
+      const first = target.lineup.performances[0];
+      if (first) {
+        const startMin = useStore.getState().activeSim()?.startMinute ?? 17 * 60;
+        const step = Math.max(0, relStep(first.start, startMin) + 15);
+        useStore.getState().setTime(step);
+      }
+    },
+    [runSimulation]
+  );
+
+  useEffect(() => {
+    void init();
+    return () => {
+      useStore.setState({ playing: false });
+      disposeAllShared();
+    };
+  }, [init]);
+
+  // Auto-sync active workspace iteration lineup onto the 3D map whenever iteration or optimization changes
+  useEffect(() => {
+    if (useSample || !builtLineup) return;
+    const sig = JSON.stringify({
+      id: builtLineup.lineup.id,
+      mode: builtLineup.mode,
+      perfs: builtLineup.lineup.performances.map((p) => `${p.artist}:${p.stageId}:${p.start}-${p.end}:${p.popularity}`),
+    });
+    if (sig === lastSyncSig.current) return;
+    lastSyncSig.current = sig;
+    syncLineupToMap(builtLineup);
+  }, [builtLineup, useSample, syncLineupToMap]);
 
   const cam = (kind: 'iso' | 'top' | 'ground' | 'reset') =>
     useStore.getState().requestCamera({ kind });
+  const focusStage = (zoneId: string, perfStart?: string) => {
+    const st = useStore.getState();
+    st.select(zoneId);
+    st.requestCamera({ kind: 'focus', zoneId });
+    if (perfStart) {
+      const startMin = st.activeSim()?.startMinute ?? 17 * 60;
+      st.setTime(Math.max(0, relStep(perfStart, startMin) + 10));
+    }
+  };
   const fullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void rootRef.current?.requestFullscreen?.();
@@ -249,32 +391,142 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight text-[#141414]">
-            NIBIRU 3D Digital Twin <span className="text-[#8A8983]">(plus)</span>
-          </h2>
-          <p className="text-xs text-[#62625E]">
-            Interactive 3D crowd-flow &amp; stage simulation for {workspaceName} · Costinești
-          </p>
+      {/* Boundle Native Header + Lineup Connection Bar */}
+      <div className="rounded-2xl border border-[#E7E6E0] bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-semibold tracking-tight text-[#141414]">
+                NIBIRU 3D Digital Twin
+              </h2>
+              <span className="rounded-md border border-[#DFDED7] bg-[#F6F5EF] px-2 py-0.5 text-[11px] font-semibold text-[#4A4A46]">
+                {workspaceName} · Costinești
+              </span>
+              {!useSample && builtLineup && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  <CalendarSync className="h-3 w-3" />
+                  {builtLineup.mode === 'optimized'
+                    ? 'Synced with Optimizer'
+                    : 'Synced Draft Lineup'}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-[#62625E]">
+              Live 3D crowd-flow simulation synced with your workspace lineup iterations. Click any
+              artist below to fly directly to their stage &amp; set time.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onGoToOptimizer && (
+              <button
+                type="button"
+                onClick={onGoToOptimizer}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFDED7] bg-white px-3 py-1.5 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
+              >
+                Edit Lineup in Optimizer
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {hasOptimizedSchedule && (
-            <button
-              type="button"
-              onClick={handleSyncFromOptimizer}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFDED7] bg-[#F6F5EF] px-3 py-1.5 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
-            >
-              <CalendarSync className="h-3.5 w-3.5" />
-              Load Optimizer Lineup ({activeIteration?.name})
-            </button>
-          )}
+
+        {/* Iteration Switcher */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#EAEAE4] pt-3">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-[#7A7973]">
+            Lineup Source:
+          </span>
+          {lab.iterations.map((it) => {
+            const active = !useSample && it.id === activeIteration?.id;
+            const hasOpt = Boolean(it.result);
+            return (
+              <button
+                key={it.id}
+                type="button"
+                onClick={() => {
+                  setUseSample(false);
+                  lastSyncSig.current = '';
+                  onSelectIteration?.(it.id);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-medium transition ${
+                  active
+                    ? 'border-[#141414] bg-[#141414] text-white'
+                    : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#141414] hover:border-[#141414]'
+                }`}
+              >
+                <span>{it.name}</span>
+                <span
+                  className={`rounded px-1 font-mono text-[10px] ${
+                    active ? 'bg-white/20 text-white' : 'bg-[#EAEAE4] text-[#52524E]'
+                  }`}
+                >
+                  {it.artistIds.length}
+                </span>
+                {hasOpt && (
+                  <span
+                    className={`text-[10px] ${active ? 'text-emerald-300' : 'text-emerald-700'}`}
+                  >
+                    • Opt
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setUseSample(true);
+              syncLineupToMap(null, true);
+            }}
+            className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1 text-xs font-medium transition ${
+              useSample
+                ? 'border-[#141414] bg-[#141414] text-white'
+                : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#62625E] hover:border-[#141414] hover:text-[#141414]'
+            }`}
+          >
+            NIBIRU Sample
+          </button>
         </div>
+
+        {/* Clickable Active Lineup Strip */}
+        {lineup.performances.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#7A7973]">
+              <Music className="h-3 w-3" />
+              On 3D Stages:
+            </span>
+            {lineup.performances.slice(0, 8).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => focusStage(p.stageId, p.start)}
+                title={`Fly to ${NIBIRU_STAGE_LABELS[p.stageId] ?? p.stageId} at ${p.start}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E6E0] bg-[#FAFAF7] px-2.5 py-1 text-[11.5px] text-[#141414] transition hover:border-[#141414] hover:bg-white"
+              >
+                <span className="font-semibold">{p.artist}</span>
+                <span className="text-[#8A8983]">·</span>
+                <span className="text-[#52524E]">{NIBIRU_STAGE_LABELS[p.stageId] ?? p.stageId}</span>
+                <span className="font-mono text-[10.5px] text-[#7A7973]">
+                  {p.start}–{p.end}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="nibiru-twin-root h-[calc(100vh-190px)] min-h-[680px] overflow-hidden rounded-2xl border border-[#EAEAE4] shadow-sm">
+      {/* Interactive 3D Map Container */}
+      <div className="nibiru-twin-root h-[calc(100vh-220px)] min-h-[700px] overflow-hidden rounded-2xl border border-[#E7E6E0] shadow-xs">
         <div className="app" ref={rootRef}>
           <header className="topbar">
+            <button
+              type="button"
+              className={`icon ${showSidebar ? 'on' : ''}`}
+              onClick={() => setShowSidebar((v) => !v)}
+              title={showSidebar ? 'Hide metrics & layers sidebar' : 'Show metrics & layers sidebar'}
+            >
+              <PanelLeft size={16} />
+            </button>
             <ZoneSearch />
             <div className="toolbar">
               <div className="seg">
@@ -357,17 +609,20 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
               API {backendOnline ? 'online' : backendOnline === false ? 'offline' : '…'}
             </span>
             <span className="chip">
-              {simSource === 'live'
-                ? 'Live simulation'
-                : simSource === 'cached'
-                  ? 'Cached reference simulation'
-                  : simSource === 'loading'
-                    ? 'Loading…'
-                    : 'No simulation'}
+              {simBusy
+                ? 'Simulating lineup…'
+                : simSource === 'live'
+                  ? 'Live simulation'
+                  : simSource === 'cached'
+                    ? 'Cached reference'
+                    : simSource === 'loading'
+                      ? 'Loading…'
+                      : 'No simulation'}
             </span>
             {sim && (
               <span className="chip">
-                {sim.params.population.toLocaleString()} attendees · seed {sim.params.seed}
+                {sim.params.population.toLocaleString()} attendees · {lineup.performances.length}{' '}
+                sets
                 {sim.computeMs !== undefined ? ` · ${sim.computeMs} ms` : ''}
               </span>
             )}
@@ -383,11 +638,13 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
             </span>
           </div>
 
-          <main className="main">
-            <aside className="left">
-              <SimulationMetrics />
-              <MapLegend />
-            </aside>
+          <main className={`main ${showSidebar ? '' : 'sidebar-collapsed'}`}>
+            {showSidebar && (
+              <aside className="left">
+                <SimulationMetrics />
+                <MapLegend />
+              </aside>
+            )}
             <section className="viewport">
               {!gl || force2D ? (
                 <Fallback2D
@@ -404,9 +661,22 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
                   </Suspense>
                 </SceneBoundary>
               )}
+
+              {/* Quick Stage Camera Overlay */}
+              <div className="viewport-stages">
+                <button type="button" onClick={() => cam('reset')}>
+                  Overview
+                </button>
+                {NIBIRU_STAGES.map((sid) => (
+                  <button key={sid} type="button" onClick={() => focusStage(sid)}>
+                    {NIBIRU_STAGE_LABELS[sid]}
+                  </button>
+                ))}
+              </div>
+
               <div className="viewport-note">
-                Approximate reconstruction from the official NIBIRU map 2026. Not a surveyed site
-                plan.
+                Approximate reconstruction from the official NIBIRU map 2026 · Drag to orbit, scroll
+                to zoom
               </div>
               {editMode && (
                 <div className="edit-banner">
@@ -423,10 +693,6 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
             )}
           </main>
           <SimulationTimeline />
-          <footer className="notice">
-            CROWDOS is a planning simulation. It is not a certified crowd-safety assessment or a
-            live tracking system. All crowd movement shown is simulated, not real visitors.
-          </footer>
         </div>
       </div>
     </div>

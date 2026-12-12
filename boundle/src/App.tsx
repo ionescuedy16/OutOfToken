@@ -1068,7 +1068,17 @@ export function App() {
               onGoToArtistResearch={() => setAdminTab('artist-research')}
             />
           ) : effectiveTab === 'digital-twin' ? (
-            <DigitalTwinTab workspaceName={activeWorkspace.name} lab={activeFestivalLab} />
+            <DigitalTwinTab
+              workspaceName={activeWorkspace.name}
+              lab={activeFestivalLab}
+              onSelectIteration={(iterationId) =>
+                handleUpdateFestivalLab((prev) => ({
+                  ...prev,
+                  activeIterationId: iterationId,
+                }))
+              }
+              onGoToOptimizer={() => setAdminTab('lineup-optimizer')}
+            />
           ) : effectiveTab === 'monitor' ? (
             <MonitorTab
               workspaces={workspaces}

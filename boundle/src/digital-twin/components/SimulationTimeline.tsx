@@ -4,7 +4,14 @@ import { clockLabel, relStep } from '../lib/simUtils';
 import { useStore } from '../state/store';
 
 const SPEEDS = [1, 2, 5, 10, 20];
-const STAGE_COLORS: Record<string, string> = { arena: '#e879f9', center_stage: '#22d3ee', piateta: '#f472b6', the_fool: '#facc15', beraria: '#fb923c', eclipse: '#a78bfa' };
+const STAGE_COLORS: Record<string, string> = {
+  arena: '#141414',
+  center_stage: '#0f766e',
+  piateta: '#b45309',
+  the_fool: '#4f46e5',
+  beraria: '#be123c',
+  eclipse: '#475569',
+};
 
 export function SimulationTimeline() {
   const sim = useStore((s) => s.activeSim());
@@ -64,7 +71,7 @@ export function SimulationTimeline() {
                 const live = time >= s && time < e;
                 return (
                   <div key={p.id} className={`tl-perf ${live ? 'live' : ''}`} title={`${p.artist} · ${stageName(sid)} · ${p.start}–${p.end} · popularity ${p.popularity}`}
-                    style={{ left: `${(s / (steps - 1)) * 100}%`, width: `${((e - s) / (steps - 1)) * 100}%`, background: STAGE_COLORS[sid] ?? '#a78bfa' }}>
+                    style={{ left: `${(s / (steps - 1)) * 100}%`, width: `${((e - s) / (steps - 1)) * 100}%`, background: STAGE_COLORS[sid] ?? '#334155' }}>
                     <span>{p.artist}</span>
                   </div>
                 );

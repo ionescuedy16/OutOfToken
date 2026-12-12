@@ -652,6 +652,65 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
     }
     return picked;
   })();
+
+  function updateSlot(
+    perfId: string,
+    patch: { day?: number; stage_id?: string; start_minute?: number; end_minute?: number },
+  ) {
+    if (!data || !activeSol) return;
+    const targetProfile = activeSol.profile;
+    setResult((prev) => {
+      if (!prev) return prev;
+      const stages = prev.data.stages ?? [];
+      const updateSol = (sol: ParetoSolution): ParetoSolution => {
+        if (sol.profile !== targetProfile) return sol;
+        const schedule = sol.schedule.map((slot) => {
+          if (slot.performance_id !== perfId) return slot;
+          const duration = Math.max(15, slot.end_minute - slot.start_minute);
+          const nextStart = patch.start_minute ?? slot.start_minute;
+          let nextEnd = patch.end_minute ?? (patch.start_minute != null ? nextStart + duration : slot.end_minute);
+          if (nextEnd <= nextStart) nextEnd = nextStart + 15;
+          return {
+            ...slot,
+            day: patch.day ?? slot.day,
+            stage_id: patch.stage_id ?? slot.stage_id,
+            start_minute: nextStart,
+            end_minute: nextEnd,
+          };
+        });
+        const explanations = sol.explanations.map((ex) => {
+          if (ex.performance_id !== perfId) return ex;
+          const matched = schedule.find((s) => s.performance_id === perfId);
+          if (!matched) return ex;
+          const stageObj = stages.find((st) => st.id === matched.stage_id);
+          const nextCap = stageObj?.modeled_capacity ?? ex.stage_capacity;
+          const demand = ex.expected_demand ?? 0;
+          const nextUtil = nextCap && nextCap > 0 && demand > 0 ? (demand / nextCap) * 100 : ex.expected_utilization_pct;
+          return {
+            ...ex,
+            day: matched.day,
+            stage_id: matched.stage_id,
+            stage_name: stageObj?.name ?? ex.stage_name,
+            stage_capacity: nextCap,
+            expected_utilization_pct: nextUtil,
+            start_minute: matched.start_minute,
+            end_minute: matched.end_minute,
+          };
+        });
+        return { ...sol, schedule, explanations };
+      };
+      return {
+        ...prev,
+        data: {
+          ...prev.data,
+          pareto: {
+            ...prev.data.pareto,
+            pareto_front: prev.data.pareto.pareto_front.map(updateSol),
+          },
+        },
+      };
+    });
+  }
   const activeSchedule =
     scheduleMode === "baseline"
       ? (data?.pareto.baseline.schedule ?? [])
@@ -1219,10 +1278,55 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
                           <small>{ex.slot_role ?? `Day ${ex.day}`}</small>
                         </td>
                         <td style={{ whiteSpace: "nowrap" }}>
-                          <b>{ex.stage_name}</b>
-                          <small>
-                            Day {ex.day}{dayDate && dayDate !== `Day ${ex.day}` ? ` (${dayDate})` : ""}, {fmtMin(ex.start_minute)}-{fmtMin(ex.end_minute)}
-                          </small>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                              <select
+                                aria-label={`Stage for ${ex.artist_name}`}
+                                value={ex.stage_id}
+                                onChange={(e) => updateSlot(ex.performance_id, { stage_id: e.target.value })}
+                                style={{ padding: "2px 6px", fontSize: 12, minHeight: 28 }}
+                              >
+                                {stageList.map((st) => (
+                                  <option key={st.id} value={st.id}>{st.name}</option>
+                                ))}
+                              </select>
+                              <select
+                                aria-label={`Day for ${ex.artist_name}`}
+                                value={ex.day}
+                                onChange={(e) => updateSlot(ex.performance_id, { day: Number(e.target.value) })}
+                                style={{ padding: "2px 6px", fontSize: 12, minHeight: 28 }}
+                              >
+                                {dayList.map((d) => (
+                                  <option key={d.day} value={d.day}>
+                                    Day {d.day}{d.date && d.date !== `Day ${d.day}` ? ` (${d.date})` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                              <input
+                                type="time"
+                                aria-label={`Start time for ${ex.artist_name}`}
+                                value={fmtMin(ex.start_minute).slice(0, 5)}
+                                onChange={(e) => {
+                                  if (!e.target.value) return;
+                                  updateSlot(ex.performance_id, { start_minute: toMinutes(e.target.value) });
+                                }}
+                                style={{ padding: "2px 6px", fontSize: 12, minHeight: 28, width: 96 }}
+                              />
+                              <span className="muted">-</span>
+                              <input
+                                type="time"
+                                aria-label={`End time for ${ex.artist_name}`}
+                                value={fmtMin(ex.end_minute).slice(0, 5)}
+                                onChange={(e) => {
+                                  if (!e.target.value) return;
+                                  updateSlot(ex.performance_id, { end_minute: toMinutes(e.target.value) });
+                                }}
+                                style={{ padding: "2px 6px", fontSize: 12, minHeight: 28, width: 96 }}
+                              />
+                            </div>
+                          </div>
                         </td>
                         <td style={{ minWidth: 150 }}>
                           <span className={over ? "warn-text" : "ok-text"}>

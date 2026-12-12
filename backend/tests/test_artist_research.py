@@ -12,6 +12,10 @@ from backend.models.contracts import ArtistEvidence, DataStatus
 from backend.models.research import ManualArtist, ResearchRequest
 from backend.providers.artists import LastFMProvider, LocalDatasetProvider, ManualInputProvider, MusicBrainzProvider, TicketmasterProvider
 from backend.providers.http import ProviderError, ProviderHttp, RequestBudget
+from backend.providers.soundcharts import SoundchartsProvider
+from backend.models.forecast import FestivalMarket, ForecastSettings
+from backend.services.forecast_evidence import artist_reach, distributions
+from datetime import date
 from backend.providers.web_research import Extraction, WebResearchProvider
 from backend.providers.website import PublicWebsiteProvider, SitePolicy, WebsitePage, public_address, robots_policy
 from backend.services.artist_research import ArtistResearchService, IdentitySelectionRequired, ResearchBusy, ROOT
@@ -248,3 +252,260 @@ class WebsiteTests(TestCase):
         added = [item for key, item in artist.metrics.items() if key.startswith("web_")]
         self.assertEqual([item.value for item in added], [42])
         self.assertEqual(added[0].status, DataStatus.ESTIMATED)
+
+
+SC_UUID = "11111111-2222-3333-4444-555555555555"
+SC_OTHER = "99999999-8888-7777-6666-555555555555"
+
+
+def soundcharts_handler(**overrides):
+    """A default Soundcharts mock for Travis Scott with optional per-path overrides."""
+    pages = {
+        "token": lambda: httpx.Response(200, json={"access_token": "tok", "token_type": "bearer", "expires_in": 3600}),
+        "search": lambda: httpx.Response(200, json={"items": [
+            {"uuid": SC_UUID, "name": "Travis Scott", "countryCode": "US", "type": "person"},
+        ], "page": {"offset": 0, "total": 1}}),
+        "metadata": lambda: httpx.Response(200, json={"object": {
+            "uuid": SC_UUID, "name": "Travis Scott", "countryCode": "US",
+            "genres": [{"root": "Hip-Hop", "sub": ["Trap"]}],
+        }}),
+        "listening": lambda: httpx.Response(200, json={"items": [{"date": "2026-01-10T00:00:00+00:00", "value": 45000000}]}),
+        "local": lambda: httpx.Response(200, json={"items": [{
+            "date": "2026-01-10T00:00:00+00:00", "value": 45000000,
+            "countryPlots": [
+                {"countryCode": "US", "countryName": "United States", "value": 13500000},
+                {"countryCode": "RO", "countryName": "Romania", "value": 1350000},
+            ],
+            "cityPlots": [
+                {"countryCode": "US", "cityName": "Houston", "value": 900000},
+                {"countryCode": "RO", "cityName": "Bucharest", "value": 400000},
+            ],
+        }]}),
+        "related": lambda: httpx.Response(200, json={"items": [{"name": "Playboi Carti"}, {"name": "Don Toliver"}]}),
+    }
+    pages.update(overrides)
+
+    def handler(request):
+        path = request.url.path
+        if path == "/oauth/token":
+            return pages["token"]()
+        if path.startswith("/api/v2/artist/search/"):
+            return pages["search"]()
+        if path.startswith("/api/v2.9/artist/"):
+            return pages["metadata"]()
+        if path.endswith("/streaming/spotify/listening"):
+            return pages["listening"]()
+        if path.endswith("/streaming/spotify"):
+            return pages["local"]()
+        if path.endswith("/related"):
+            return pages["related"]()
+        return httpx.Response(404)
+    return handler
+
+
+class SoundchartsTests(TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.store = ResearchStore(Path(temporary.name) / "research.sqlite3")
+        self.demo = LocalDatasetProvider(ROOT / "data" / "artist_demo.json")
+        self.manual = ManualInputProvider(self.store)
+        self.calls = []
+
+    def provider(self, handler, **credentials):
+        def record(request):
+            self.calls.append(request)
+            return handler(request)
+        http = ProviderHttp("CROWDOS-test", httpx.MockTransport(record))
+        if not credentials:
+            credentials = {"client_id": "cid", "client_secret": "secret-value"}
+        return SoundchartsProvider(http, **credentials)
+
+    def service(self, handler, **credentials):
+        soundcharts = self.provider(handler, **credentials)
+        return ArtistResearchService(
+            self.store, MusicBrainzProvider(soundcharts.http), self.demo, self.manual,
+            soundcharts=soundcharts,
+        )
+
+    def test_token_auth_search_profile_and_forecast_scopes(self):
+        provider = self.provider(soundcharts_handler())
+        with patch("backend.providers.http.time.sleep"):
+            candidates = provider.search("Travis Scott")
+            self.assertEqual(candidates[0].id, f"sc:{SC_UUID}")
+            self.assertEqual(candidates[0].identifiers["soundcharts"], SC_UUID)
+            self.assertEqual(candidates[0].status, DataStatus.VERIFIED)
+            profile = provider.profile(f"sc:{SC_UUID}", "RO")
+        self.assertEqual(profile.genres, ["Hip-Hop"])
+        self.assertEqual(profile.subgenres, ["Trap"])
+        self.assertEqual(profile.similar_artists, ["Playboi Carti", "Don Toliver"])
+        listeners = profile.metrics["soundcharts_platform_listeners"]
+        self.assertEqual(listeners.value, 45000000)
+        self.assertEqual(listeners.status, DataStatus.VERIFIED)
+        self.assertEqual(listeners.geographic_scope, "streaming_listeners:WORLD")
+        self.assertEqual(listeners.metric, "platform_listeners")
+        self.assertIsNotNone(listeners.source.url)
+        local = profile.metrics["soundcharts_local_RO"]
+        self.assertEqual((local.metric, local.value, local.status), ("local_listener_reach", 1350000, DataStatus.VERIFIED))
+        self.assertEqual(local.geographic_scope, "streaming_listeners:RO")
+        share = profile.metrics["soundcharts_geo_RO"]
+        self.assertEqual((share.value, share.status), (3.0, DataStatus.ESTIMATED))
+        self.assertEqual(share.geographic_scope, "streaming_listeners:RO")
+        self.assertEqual(profile.metrics["soundcharts_city_RO_Bucharest"].geographic_scope,
+                         "streaming_listeners:RO:Bucharest")
+        # Origin country stays separate from audience geography.
+        self.assertEqual(profile.country, "US")
+        self.assertEqual(listeners.period, share.period)
+        market = FestivalMarket(country="RO", location="Bucharest", forecast_date=date(2026, 2, 1),
+                                starts_on=date(2026, 7, 1), ends_on=date(2026, 7, 3), population=500000)
+        reach = artist_reach(profile, market, ForecastSettings(),
+                             distributions(profile, "geographic_audience_share", market.forecast_date))
+        self.assertEqual((reach.estimated_local_listeners, reach.source_status), (1350000, DataStatus.VERIFIED))
+        # The token is exchanged once and reused across subsequent calls.
+        self.assertEqual(sum(1 for call in self.calls if call.url.path == "/oauth/token"), 1)
+
+    def test_no_secret_is_exposed_in_profile(self):
+        provider = self.provider(soundcharts_handler())
+        with patch("backend.providers.http.time.sleep"):
+            profile = provider.profile(f"sc:{SC_UUID}", "RO")
+        body = profile.model_dump_json()
+        self.assertNotIn("secret-value", body)
+        self.assertNotIn("tok", body.replace("Soundcharts", ""))
+
+    def test_invalid_credentials_raise_provider_error(self):
+        handler = soundcharts_handler(token=lambda: httpx.Response(401, json={"error": "invalid_client"}))
+        provider = self.provider(handler)
+        with patch("backend.providers.http.time.sleep"), self.assertRaises(ProviderError):
+            provider.search("Travis Scott")
+
+    def test_legacy_app_id_api_key_headers(self):
+        seen = {}
+        def handler(request):
+            seen.update(request.headers)
+            return soundcharts_handler()(request)
+        provider = self.provider(handler, app_id="app-123", api_key="legacy-key")
+        with patch("backend.providers.http.time.sleep"):
+            provider.search("Travis Scott")
+        self.assertEqual(seen.get("x-app-id"), "app-123")
+        self.assertEqual(seen.get("x-api-key"), "legacy-key")
+        self.assertNotIn("/oauth/token", [call.url.path for call in self.calls])
+
+    def test_expired_token_is_refreshed(self):
+        handler = soundcharts_handler(
+            token=lambda: httpx.Response(200, json={"access_token": "tok", "expires_in": -1}),
+        )
+        provider = self.provider(handler)
+        with patch("backend.providers.http.time.sleep"):
+            provider.search("Travis Scott")
+            provider.search("Travis Scott")
+        # A non-positive lifetime forces a fresh token on the next call.
+        self.assertEqual(sum(1 for call in self.calls if call.url.path == "/oauth/token"), 2)
+
+    def test_identity_collision_requires_selection(self):
+        handler = soundcharts_handler(search=lambda: httpx.Response(200, json={"items": [
+            {"uuid": SC_UUID, "name": "Oscar", "countryCode": "GB"},
+            {"uuid": SC_OTHER, "name": "Oscar", "countryCode": "RO"},
+        ]}))
+        service = self.service(handler)
+        with patch("backend.providers.http.time.sleep"), self.assertRaises(IdentitySelectionRequired) as error:
+            service.research(ResearchRequest(name="Oscar", country="RO"))
+        self.assertEqual(
+            {candidate.id for candidate in error.exception.candidates}, {f"sc:{SC_UUID}", f"sc:{SC_OTHER}"},
+        )
+
+    def test_metadata_identity_mismatch_rejected(self):
+        handler = soundcharts_handler(metadata=lambda: httpx.Response(200, json={"object": {
+            "uuid": SC_OTHER, "name": "Someone Else",
+        }}))
+        provider = self.provider(handler)
+        with patch("backend.providers.http.time.sleep"), self.assertRaises(ProviderError):
+            provider.profile(f"sc:{SC_UUID}", "RO")
+
+    def test_missing_demographics_stay_unavailable_and_are_not_zeroed(self):
+        handler = soundcharts_handler(
+            local=lambda: httpx.Response(403, json={"errors": [{"code": 403, "message": "plan"}]}),
+            listening=lambda: httpx.Response(200, json={"items": []}),
+        )
+        service = self.service(handler)
+        with patch("backend.providers.http.time.sleep"):
+            result = service.research(ResearchRequest(artist_id=f"sc:{SC_UUID}", country="RO"))
+        metrics = result.profile.metrics
+        self.assertIsNone(metrics["age_demographic_share"].value)
+        self.assertEqual(metrics["age_demographic_share"].status, DataStatus.UNAVAILABLE)
+        self.assertIsNone(metrics["platform_listeners"].value)
+        self.assertNotIn("soundcharts_geo_RO", metrics)
+
+    def test_incomplete_response_is_tolerated(self):
+        handler = soundcharts_handler(local=lambda: httpx.Response(200, json={"items": [{
+            "date": "2026-01-10T00:00:00+00:00", "value": 45000000,
+            "countryPlots": [
+                {"countryCode": "RO", "value": 1350000}, {"value": 5}, {"countryCode": "ZZZ", "value": 9},
+                "not-a-dict", {"countryCode": "US", "value": -1}, {"countryCode": "GB"},
+            ],
+            "cityPlots": [{"countryCode": "RO"}, {"cityName": "Nowhere", "value": 3}],
+        }]}))
+        provider = self.provider(handler)
+        with patch("backend.providers.http.time.sleep"):
+            profile = provider.profile(f"sc:{SC_UUID}", "RO")
+        geo_keys = [key for key in profile.metrics if key.startswith(("soundcharts_geo_", "soundcharts_local_"))]
+        self.assertEqual(sorted(geo_keys), ["soundcharts_geo_RO", "soundcharts_local_RO"])
+        self.assertFalse([key for key in profile.metrics if key.startswith("soundcharts_city_")])
+
+    def test_listener_total_falls_back_when_local_audience_is_not_in_plan(self):
+        handler = soundcharts_handler(local=lambda: httpx.Response(403))
+        provider = self.provider(handler)
+        with patch("backend.providers.http.time.sleep"):
+            profile = provider.profile(f"sc:{SC_UUID}", "RO")
+        self.assertEqual(profile.metrics["soundcharts_platform_listeners"].value, 45000000)
+        self.assertNotIn("soundcharts_local_RO", profile.metrics)
+
+    def test_provider_outage_does_not_block_research(self):
+        handler = soundcharts_handler(related=lambda: httpx.Response(503))
+        service = self.service(handler)
+        with patch("backend.providers.http.time.sleep"):
+            result = service.research(ResearchRequest(artist_id=f"sc:{SC_UUID}", country="RO"))
+        # Listener and geography data still resolved; only related artists are absent.
+        self.assertEqual(result.profile.metrics["soundcharts_platform_listeners"].value, 45000000)
+        self.assertEqual(result.profile.similar_artists, [])
+
+    def test_rate_limit_cooldown_surfaces_as_provider_error(self):
+        handler = soundcharts_handler(search=lambda: httpx.Response(429, headers={"Retry-After": "30"}))
+        provider = self.provider(handler)
+        with patch("backend.providers.http.time.sleep"), self.assertRaises(ProviderError):
+            provider.search("Travis Scott")
+
+    def test_cached_research_avoids_additional_api_calls(self):
+        service = self.service(soundcharts_handler())
+        with patch("backend.providers.http.time.sleep"):
+            first = service.research(ResearchRequest(artist_id=f"sc:{SC_UUID}", country="RO"))
+            calls_after_first = len(self.calls)
+            second = service.research(ResearchRequest(artist_id=f"sc:{SC_UUID}", country="RO"))
+        self.assertFalse(first.cached)
+        self.assertTrue(second.cached)
+        self.assertEqual(len(self.calls), calls_after_first)
+        # Bound the initial live verification to a small number of external requests.
+        self.assertLessEqual(calls_after_first, 20)
+
+    def test_offline_mode_ignores_soundcharts(self):
+        service = ArtistResearchService(self.store, None, self.demo, self.manual, soundcharts=None)
+        result = service.search("Travis Scott")
+        self.assertTrue(any("Offline" in notice for notice in result.notices))
+        self.assertTrue(all(candidate.status == DataStatus.DEMO for candidate in result.candidates)
+                        or not result.candidates)
+
+    def test_linked_identity_is_enriched_from_soundcharts(self):
+        # A MusicBrainz identity that carries a Soundcharts UUID picks up audience data.
+        def handler(request):
+            if request.url.host == "musicbrainz.org":
+                return httpx.Response(200, json={"name": "Travis Scott", "id": MBID, "country": "US"})
+            return soundcharts_handler()(request)
+        soundcharts = self.provider(handler)
+        service = ArtistResearchService(
+            self.store, MusicBrainzProvider(soundcharts.http), self.demo, self.manual, soundcharts=soundcharts,
+        )
+        with patch("backend.providers.http.time.sleep"):
+            artist = service.musicbrainz.profile(f"mb:{MBID}", "RO")
+            artist.identifiers["soundcharts"] = SC_UUID
+            enriched, notices = service._enrich(artist, False)
+        self.assertEqual(enriched.metrics["soundcharts_platform_listeners"].value, 45000000)
+        self.assertEqual(enriched.metrics["soundcharts_geo_RO"].geographic_scope, "streaming_listeners:RO")

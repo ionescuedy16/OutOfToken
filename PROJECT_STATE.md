@@ -13,7 +13,7 @@ The offline demo is ready for local startup after dependencies are installed. Se
 
 Phase 01 remains intact. The React shell reads festival state, shows the Beach, Please!-inspired demo inventory and assumptions, and edits three stages through FastAPI. The demo has 30,000 already-sold tickets and a maximum inventory of 100,000. Stage edits persist in JSON.
 
-Phase 02 adds the artist search and evidence view, an automated research service, optional public-source AI enrichment, organizer artist submissions, and historical CSV imports. Search shows candidate IDs, origin country and disambiguation. Select an ID to research or refresh a profile for a target festival country. Name-only research accepts a single exact candidate and returns HTTP 409 with choices whenever selection is needed. The festival country scopes enrichment and caching. Artist origin comes from the chosen identity.
+Phase 02 adds the artist search and evidence view, an automated research service, optional public-source AI enrichment, organizer artist submissions, and historical CSV imports. Search resolves identity through the SQLite cache, then the configured Soundcharts music intelligence provider, then MusicBrainz, then organizer and local records, tolerating an outage in any one provider. Search shows candidate IDs, origin country and disambiguation. Select an ID to research or refresh a profile for a target festival country. A `sc:` Soundcharts identity contributes a Spotify listener count, per-country listener geography and related artists; a `soundcharts` identifier on another identity links it for the same enrichment. Name-only research accepts a single exact candidate and returns HTTP 409 with choices whenever selection is needed. The festival country scopes enrichment and caching. Artist origin comes from the chosen identity.
 
 Phase 03 adds a forecast comparison view and a deterministic NumPy engine. Users can change lineup membership, market inputs and conversion assumptions. Each run returns an affinity matrix, artist network, synthetic audience segments, ticket-demand and attendance projections, and comparisons. Research a live artist for the target country before selecting it in a forecast. Demo artists and organizer submissions are available locally.
 
@@ -28,7 +28,7 @@ Phase 05 adds a seven-page desktop workspace with a shared venue, forecast draft
 | backend/research_routes.py | Artist and historical ingestion endpoints |
 | backend/models/contracts.py | Canonical shared contracts, including ArtistEvidence and HistoricalEvent |
 | backend/models/research.py | Search, manual input, import, and research API contracts |
-| backend/providers/ | MusicBrainz, Last.fm, Ticketmaster, manual and demo adapters, HTTP client, public HTML and AI discovery/extraction |
+| backend/providers/ | Soundcharts, MusicBrainz, Last.fm, Ticketmaster, manual and demo adapters, HTTP client, public HTML and AI discovery/extraction |
 | backend/services/artist_research.py | Identity resolution, enrichment, four parallel research slots, per-key cache control |
 | backend/services/research_store.py | SQLite persistence for cached searches, profiles, permitted pages, manual artists and historical events |
 | backend/services/festival_state.py | Phase 01 festival configuration and atomic JSON writes |
@@ -97,7 +97,7 @@ OpenAI integration references [Function calling](https://developers.openai.com/a
 | POST /api/copilot/stream | Same request as ask | NDJSON progress events followed by a structured result or an error |
 | POST /api/copilot/apply | The same forecast context, one-use token and confirmed true | Approved artist IDs for the browser draft, or 409 for missing approval, expired token, or changed context |
 
-Each ResearchResult includes profile, cached and notices. Normal profiles cache for one hour by artist ID and target country. A temporary enrichment failure shortens the cache to five minutes. Search caches MusicBrainz results for 30 minutes and short-lived provider failures for two minutes. Explicit refresh re-runs providers and bypasses the valid profile and page caches.
+Each ResearchResult includes profile, cached and notices. Normal profiles cache for one hour by artist ID and target country. A temporary enrichment failure shortens the cache to five minutes. Search caches resolved live provider candidates (Soundcharts and MusicBrainz) for 30 minutes and short-lived provider failures for two minutes. Explicit refresh re-runs providers and bypasses the valid profile and page caches.
 
 ### Historical CSV
 
@@ -162,6 +162,8 @@ npm.cmd --prefix frontend run dev
 Open http://localhost:5173. Run one backend worker for shared pacing and Phase 01 JSON state. Vite reads CROWDOS_API_TARGET from the root .env or process environment. Export backend settings to the backend process environment using .env.example as a reference. Demo research and manual input require no key. The dev API is intended for local use. An authenticated deployment is required before exposing organizer imports or paid research beyond the local workspace.
 
 ## Verification
+
+Phase 07 integrated the Soundcharts music intelligence provider into the artist pipeline. The frontend production build and all 56 backend tests passed (14 new Soundcharts tests covering token and legacy-key authentication, invalid credentials, token refresh, search, identity collisions, metadata identity mismatch, missing demographics, incomplete responses, rate-limit cooldown, provider outage, cache reuse, forecast scope mapping, offline compatibility, and linked-identity enrichment). A bounded live verification ran against the public Soundcharts sandbox with its documented demo credentials, using `scripts/soundcharts_check.py`. For "Billie Eilish" it resolved the identity and returned genres, related artists, 77.8 million Spotify monthly listeners, and country and city listener counts, in four external requests. The second research call was served from cache with no requests. For festival country GB the forecast used the VERIFIED 1.12 million GB listener count as local reach. Run the same script with the team's credentials to verify the production plan.
 
 Phase 06 passed the frontend production build and 42 backend tests. The mocked Responses API test completes function calling and returns calculator-derived evidence through FastAPI. Other tests cover streamed progress, deterministic scheduling explanations, the tool allowlist and budget, and rejection of missing confirmation, stale state and token reuse. A live local Uvicorn smoke test verified the deterministic NDJSON stream and explicit scenario approval. No OpenAI key or model was configured in this workspace, so a live OpenAI exchange remains unverified.
 

@@ -9,7 +9,7 @@
 | Approved public websites | Per-host terms and data-license review recorded in the local policy file. | HTTPS only. Exact host and path checks, robots rules, public DNS validation and address pinning with TLS hostname verification. Redirects are rejected. |
 | Local dataset | Always available. Search Neon Tide or Harbor Static. | Fictional identities and values. Every populated fixture observation is DEMO. Two Neon Tide records demonstrate distinct identities. |
 | Organizer submissions | POST /api/artists/manual or UTF-8 historical CSV import. | USER_PROVIDED. Optional source URL, explicit scopes for metrics, and separate whole-event totals and daily figures. Source URLs are displayed as references only. |
-| Soundcharts | Deferred until licensed API access and an authorized mapping from the selected identity to a Soundcharts artist ID are available. | Provider-specific follower and audience report definitions must be preserved. |
+| Soundcharts | Set CROWDOS_SOUNDCHARTS_APPROVED=1 after reviewing the API terms, data license, and plan permissions, then supply access-token credentials (SOUNDCHARTS_CLIENT_ID and SOUNDCHARTS_CLIENT_SECRET) or legacy headers (SOUNDCHARTS_APP_ID and SOUNDCHARTS_API_KEY). | Endpoints: `/api/v2/artist/search/{term}`, `/api/v2.9/artist/{uuid}`, `/api/v2/artist/{uuid}/streaming/spotify` (monthly listeners with top-country and top-city counts), `/api/v2/artist/{uuid}/streaming/spotify/listening` (listener total fallback) and `/api/v2/artist/{uuid}/related`. Candidates carry the Soundcharts UUID as a provider-specific identifier. Listener totals and country and city listener counts are VERIFIED. Country shares are computed by CROWDOS from the same snapshot and are ESTIMATED. Soundcharts lists top countries only, so an absent country is unknown, not zero. Only data the configured plan permits is retrieved; endpoints the plan excludes are omitted, not fabricated. |
 
 ## Official documentation
 
@@ -17,7 +17,7 @@
 - Last.fm artist metadata, similar artists, and terms. [Artist.getInfo](https://www.last.fm/api/show/artist.getInfo) · [Artist.getSimilar](https://www.last.fm/api/show/artist.getSimilar) · [API terms](https://www.last.fm/api/tos)
 - Ticketmaster attraction and event filters, key requirements, and permitted use. [Discovery API](https://developer.ticketmaster.com/products-and-docs/apis/discovery-api/v2/) · [Terms](https://developer.ticketmaster.com/support/terms-of-use/)
 - OpenAI allowlisted discovery, included source URLs, and JSON Schema extraction. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Web search](https://developers.openai.com/api/docs/guides/tools-web-search) · [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
-- Soundcharts audience and platform-specific metric definitions. [Audience API](https://developers.soundcharts.com/documentation/reference/artist/get-audience)
+- Soundcharts API base URL, envelope, pagination, authentication, and audience metric definitions. [Getting started](https://developers.soundcharts.com/api/v2/doc) · [Authorization](https://developers.soundcharts.com/api/authorization) · [Reference](https://doc.api.soundcharts.com/api/v2/doc)
 
 ## Approving a website
 
@@ -46,3 +46,8 @@ Each run attempts at most eight approved source pages and 24 public HTTP request
 - Keep ticket inventory, actual unique tickets sold, venue capacity, daily attendance and daily admissions distinct. A Ticketmaster listing alone supplies no capacity, attendance, or sales observation.
 - Store festival totals on HistoricalEvent. Lineup names remain names until an analyst resolves them to artist IDs. The CSV importer does not allocate festival counts to acts.
 - Store Last.fm observations under the Last.fm label. For AI-extracted figures, a verbatim excerpt and matching number support traceability. The relevance, meaning and period still require human review.
+- Soundcharts Spotify worldwide listeners use the scope `streaming_listeners:WORLD`. Country listener counts are `local_listener_reach` with scope `streaming_listeners:XX`, which the forecast uses directly as local reach. City counts are `city_listener_reach` with scope `streaming_listeners:XX:City`. Country shares (`geographic_audience_share`) feed audience affinity. A Spotify monthly listener count is a streaming audience signal, not a count of festival ticket buyers, and the artist's country of origin is kept separate from audience geography.
+
+## Artist search fallback
+
+Search resolves identity through the SQLite research cache, then the configured music intelligence provider (Soundcharts), then MusicBrainz, then the organizer and local records; grounded AI web research enriches a resolved profile. A failure in one provider never blocks the others, and a real artist is never silently replaced with demo data. Homonyms (shared names) require an explicit identity selection rather than an automatic pick.

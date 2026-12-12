@@ -47,7 +47,7 @@ The smoke test starts its own loopback services and uses a temporary festival an
 
 - The release has one local festival workspace. Creating a demo replaces its venue settings and preserves research and historical imports. Scenario drafts live in the current browser session.
 - Demo observations are synthetic. Ticket forecasts are heuristic, and the low/base/high scenarios are sensitivity cases. The crowd simulator supports schedule comparison only and has no physical crowd-safety validation.
-- Live provider access depends on networking, credentials, and source permission. The offline Copilot uses deterministic tool routing. Soundcharts remains a deferred licensed integration.
+- Live provider access depends on networking, credentials, and source permission. The offline Copilot uses deterministic tool routing. Soundcharts is integrated and activates when approved credentials are configured; a production plan is required for Spotify listener counts and audience geography.
 - The local API is designed for a trusted demo. Authentication and multi-user hosting are unfinished.
 - Final browser interaction verification remains open. See the QA report for the exact coverage and blocker.
 

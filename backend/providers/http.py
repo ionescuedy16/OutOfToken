@@ -32,7 +32,7 @@ class ProviderHttp:
     def fetch(
         self, method: str, url: str, *, key: str, interval=1.1, attempts=3,
         budget=None, max_bytes=1_000_000, allow_missing=False, timeout=8.0,
-        params=None, headers=None, extensions=None, json=None, content_types=None,
+        params=None, headers=None, extensions=None, json=None, data=None, content_types=None,
     ):
         for attempt in range(attempts):
             if budget:
@@ -46,7 +46,7 @@ class ProviderHttp:
             try:
                 return self._request(
                     method, url, max_bytes, allow_missing, timeout, params,
-                    headers, extensions, json, content_types,
+                    headers, extensions, json, data, content_types,
                 )
             except httpx.HTTPStatusError as error:
                 if error.response.status_code not in {429, 500, 502, 503, 504}:
@@ -72,13 +72,13 @@ class ProviderHttp:
 
     def _request(
         self, method, url, max_bytes, allow_missing, timeout, params,
-        headers, extensions, json, content_types,
+        headers, extensions, json, data, content_types,
     ):
         with httpx.Client(
             timeout=timeout, trust_env=False, follow_redirects=False, transport=self.transport,
         ) as client:
             with client.stream(
-                method, url, params=params, extensions=extensions, json=json,
+                method, url, params=params, extensions=extensions, json=json, data=data,
                 headers={"User-Agent": self.user_agent, "Accept-Encoding": "identity", **(headers or {})},
             ) as response:
                 if allow_missing and response.status_code in {404, 410}:

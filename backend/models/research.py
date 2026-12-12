@@ -7,7 +7,7 @@ from backend.models.contracts import ArtistImage, ArtistProfile, Contract, DataS
 
 Country = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[a-zA-Z]{2}$")]
 ArtistName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-ArtistId = Annotated[str, StringConstraints(pattern=r"^(mb:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(demo|manual):[a-z0-9-]{1,60})$")]
+ArtistId = Annotated[str, StringConstraints(pattern=r"^((mb|sc):[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(demo|manual):[a-z0-9-]{1,60})$")]
 TicketmasterId = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 
 

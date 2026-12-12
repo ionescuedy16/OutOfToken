@@ -172,8 +172,25 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
 
   const activeIteration =
     lab.iterations.find((it) => it.id === lab.activeIterationId) ?? lab.iterations[0];
-  const rawSchedule = (activeIteration?.result as { schedule?: Array<Record<string, unknown>> } | null)
-    ?.schedule;
+  const rawResult = activeIteration?.result as Record<string, unknown> | null | undefined;
+  const paretoObj = rawResult?.pareto as
+    | { pareto_front?: Array<Record<string, unknown>>; recommended_profile?: string | null }
+    | undefined;
+  const paretoFront = paretoObj?.pareto_front ?? [];
+  const recSol =
+    (paretoObj?.recommended_profile
+      ? paretoFront.find((s) => s.profile === paretoObj.recommended_profile)
+      : undefined) ?? paretoFront[0];
+  const rawSchedule =
+    (recSol?.schedule as Array<Record<string, unknown>> | undefined) ??
+    (rawResult?.schedule as Array<Record<string, unknown>> | undefined);
+  const rawExplanations =
+    (recSol?.explanations as Array<Record<string, unknown>> | undefined) ?? [];
+  const explanationByArtist = new Map<string, Record<string, unknown>>();
+  for (const ex of rawExplanations) {
+    if (ex.performance_id) explanationByArtist.set(String(ex.performance_id), ex);
+    if (ex.artist_id) explanationByArtist.set(String(ex.artist_id), ex);
+  }
   const hasOptimizedSchedule = Array.isArray(rawSchedule) && rawSchedule.length > 0;
 
   const handleSyncFromOptimizer = () => {
@@ -188,11 +205,18 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
       const startMin = Number(slot.start_minute ?? 1260);
       const endMin = Number(slot.end_minute ?? startMin + 60);
       const { start, end } = clampSimClock(startMin, endMin);
-      const peak = Number(slot.peak_crowd ?? slot.mean_crowd ?? 15000);
+      const ex =
+        explanationByArtist.get(String(slot.performance_id ?? '')) ??
+        explanationByArtist.get(String(slot.artist_id ?? ''));
+      const peak = Number(
+        slot.peak_crowd ?? ex?.peak_demand ?? slot.mean_crowd ?? ex?.expected_demand ?? 15000
+      );
       const popularity = Math.max(25, Math.min(98, Math.round((peak / 40000) * 100)));
       return {
         id: `opt_${idx + 1}`,
-        artist: String(slot.artist_name ?? slot.artist_id ?? `Artist ${idx + 1}`).slice(0, 80),
+        artist: String(
+          slot.artist_name ?? ex?.artist_name ?? slot.artist_id ?? `Artist ${idx + 1}`
+        ).slice(0, 80),
         stageId,
         start,
         end,
@@ -251,12 +275,6 @@ export function DigitalTwinTab({ workspaceName, lab }: DigitalTwinTabProps) {
       <div className="nibiru-twin-root h-[calc(100vh-190px)] min-h-[680px] overflow-hidden rounded-2xl border border-[#EAEAE4] shadow-sm">
         <div className="app" ref={rootRef}>
           <header className="topbar">
-            <div className="brand">
-              <div className="logo">
-                <span>CROWD</span>OS
-              </div>
-              <div className="brand-sub">NIBIRU Digital Twin · Costinești</div>
-            </div>
             <ZoneSearch />
             <div className="toolbar">
               <div className="seg">

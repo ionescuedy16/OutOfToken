@@ -117,7 +117,7 @@ export const useStore = create<State>((set, get) => ({
   rightPanel: null,
   layers: { density: true, occupancy: false, movement: true, waiting: false, stageDemand: true, utilization: false, congestion: false, poi: true },
   graphics: 'medium',
-  dayMode: 'auto',
+  dayMode: 'day',
   cameraRequest: null,
   force2D: false,
   fps: 0,

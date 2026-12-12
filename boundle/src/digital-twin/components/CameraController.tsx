@@ -1,15 +1,17 @@
-import { CameraControls, CameraControlsImpl } from '@react-three/drei';
-import { useEffect, useRef } from 'react';
+import { CameraControls } from '@react-three/drei';
+import { type ComponentRef, useEffect, useRef } from 'react';
 import { stagePoint } from '../lib/footprints';
 import { bbox, w, zoneCentroidW } from '../lib/geo';
 import { useStore } from '../state/store';
 
-export const cameraControlsRef: { current: CameraControlsImpl | null } = { current: null };
+type CameraControlsRef = ComponentRef<typeof CameraControls>;
+
+export const cameraControlsRef: { current: CameraControlsRef | null } = { current: null };
 
 const ISO = { pos: [-210, 260, 330] as const, target: [10, 0, -20] as const };
 
 export function CameraController() {
-  const ref = useRef<CameraControlsImpl>(null);
+  const ref = useRef<CameraControlsRef>(null);
   const req = useStore((s) => s.cameraRequest);
   const layout = useStore((s) => s.layout);
 

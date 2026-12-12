@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FestivalMarket, ForecastArtist, ForecastSettings } from "./forecastContracts";
 import type { FormEvent } from "react";
-import type { ArtistCandidate, ArtistEvidence, ArtistMarket, ArtistProfile, ArtistSearch, DataSource, EventAppearance, IdentityAssessment, ResearchMode, ResearchResult, ResearchUsageSummary } from "./contracts";
+import { ArtistDossier, marketName, SourceLink } from "./ArtistDossier";
+import type { ArtistCandidate, ArtistMarket, ArtistProfile, ArtistSearch, IdentityAssessment, ResearchMode, ResearchResult, ResearchUsageSummary } from "./contracts";
 
 const MODES: [ResearchMode, string, string][] = [
   ["hybrid", "Hybrid", "Soundcharts and history first; OpenAI web search only for open gaps"],
@@ -16,16 +17,6 @@ const STAGES = [
 ] as const;
 // The backend bounds OpenAI at CROWDOS_OPENAI_TIMEOUT (120 s by default) plus provider calls.
 const RESEARCH_TIMEOUT_MS = 210_000;
-const VALIDATION_LABELS: Record<string, string> = {
-  provider_consistent: "Provider value · CROWDOS consistency check passed",
-  provider_conflict: "Provider value · contradicts the same snapshot · excluded from forecasts",
-  provider_unpaired: "Provider value · no paired consistency check",
-  page_verbatim: "Quote found verbatim on the downloaded page",
-  cited_quote: "Cited by OpenAI web search · literal number in quote · page not re-downloaded",
-  organizer_dataset: "Organizer or historical dataset",
-  unavailable: "Unavailable",
-};
-
 class ResearchError extends Error {
   constructor(message: string, readonly candidates: ArtistCandidate[] = []) { super(message); }
 }
@@ -80,42 +71,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(typeof data?.detail === "string" ? data.detail : `Request failed (HTTP ${response.status}).`);
   }
   return data as T;
-}
-
-function SourceLink({ source }: { source: DataSource }) {
-  return source.url ? (
-    <a className="underline" href={source.url} target="_blank" rel="noreferrer">
-      {source.platform}
-    </a>
-  ) : source.platform;
-}
-
-function MeasurementCheck({ item }: { item: ArtistEvidence }) {
-  const measurement = item.provider_measurement;
-  if (!measurement) return null;
-  const labels = {
-    provider_reported: "Provider-reported · no paired validation",
-    consistent: "Provider-reported · CROWDOS consistency check passed",
-    incompatible: "Provider-reported · reporting compatibility unavailable",
-    conflict: "Provider-reported · inconsistent snapshot",
-  };
-  return <p>{labels[measurement.check]} · <time>{measurement.reported_at}</time></p>;
-}
-
-function AppearanceList({ items }: { items: EventAppearance[] }) {
-  if (!items.length) return <p className="muted">Unavailable in the sources checked.</p>;
-  return <ul className="mt-2 list-disc pl-5 text-sm">{items.map((event, index) =>
-    <li key={index}>
-      {event.name} · {event.event_date ?? event.edition_year ?? "Date unavailable"}
-      {event.venue && ` · ${event.venue}`} · {event.status}
-      {event.performance_status && ` · ${event.performance_status === "disputed" ? "Performance disputed" : event.performance_status}`}
-      <details>
-        <summary>Source and evidence</summary>
-        <blockquote>{event.evidence_excerpt}</blockquote>
-        <SourceLink source={event.source} />
-      </details>
-    </li>
-  )}</ul>;
 }
 
 type ImpactScenario = { name: string; additional_ticket_demand: number; additional_tickets_sold: number;
@@ -222,61 +177,7 @@ function ImpactSection({ artistId, context, onCompare }: {
   </section>;
 }
 
-const INTEL_SECTIONS: [string, string, string[]][] = [
-  ["Artist Overview", "identity", ["identity"]],
-  ["Audience Intelligence", "audience", ["audience"]],
-  ["Popularity and Momentum", "popularity", ["popularity", "momentum"]],
-  ["Romanian Market", "romania", ["romania"]],
-  ["Concert and Festival History", "history", ["history"]],
-  ["Performance Characteristics", "performance", ["performance"]],
-  ["Lineup Intelligence", "scheduling", ["scheduling"]],
-  ["Crowd Behavior", "crowd", ["crowd"]],
-];
-
-function IntelligenceSections({ profile }: { profile: ArtistProfile }) {
-  const intel = profile.intelligence;
-  if (!intel) return null;
-  const label = (text: string) => text.replaceAll("_", " ");
-  return <section className="mt-4 stack" aria-label="Artist intelligence">
-    {INTEL_SECTIONS.map(([title, key, categories]) => {
-      const facts = intel.facts.filter(fact => categories.includes(fact.category));
-      const history = key === "history" ? profile.market?.appearances ?? profile.appearances : [];
-      if (!facts.length && !history.length) return null;  // Hide empty categories instead of UNAVAILABLE rows.
-      return <details key={key} className="panel">
-        <summary className="font-medium">{title} <span className="muted text-sm">· {intel.completeness[categories[0]] ?? ""}</span></summary>
-        <ul className="mt-2 list-disc pl-5 text-sm">{facts.map((fact, index) =>
-          <li key={index}>{label(fact.attribute)} · {fact.value}
-            <span className="muted text-xs"> · {fact.scope}{fact.platform && ` · ${fact.platform}`}{fact.observed_on && ` · ${fact.observed_on}`}
-              {" "}· {fact.status} · {fact.basis}{fact.conflict && " · CONFLICT: sources disagree; excluded from calculations"} · <SourceLink source={fact.source} /></span>
-            {fact.evidence && <blockquote className="muted text-xs">{fact.evidence}</blockquote>}
-          </li>)}</ul>
-        {history.length > 0 && <AppearanceList items={history} />}
-        {key === "history" && <p className="muted text-xs">Festival-wide attendance is context only and is never attributed to the artist.</p>}
-      </details>;
-    })}
-    {intel.relationships.length > 0 && <details className="panel">
-      <summary className="font-medium">Related Artists <span className="muted text-sm">· {intel.completeness.relationships}</span></summary>
-      {(["collaboration", "joint_tour", "bandmate", "co_appearance", "provider_similarity", "measured_overlap", "shared_genre"] as const).map(kind => {
-        const items = intel.relationships.filter(item => item.kind === kind);
-        return items.length ? <div key={kind} className="mt-2 text-sm"><strong>{label(kind)}</strong>
-          <ul className="list-disc pl-5">{items.map((item, index) => <li key={index}>{item.name}
-            {item.shared_listener_percent != null && ` · ${item.shared_listener_percent}% of ${profile.name}'s listeners · ${item.platform} · ${item.period}`}
-            {item.source && <> · <SourceLink source={item.source} /></>}
-          </li>)}</ul></div> : null;
-      })}
-    </details>}
-    <details className="panel">
-      <summary className="font-medium">Sources and Research Details</summary>
-      <ul className="list-disc pl-5 text-sm">{intel.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
-      {profile.sources.length > 0 && <p className="text-sm">{profile.sources.map((source, index) =>
-        <span key={index}>{index > 0 && " · "}<SourceLink source={source} /></span>)}</p>}
-    </details>
-  </section>;
-}
-
-function DemandSection({ potential, signals }: {
-  potential: NonNullable<ArtistMarket["demand_potential"]>; signals: NonNullable<ArtistProfile["research_signals"]>;
-}) {
+function DemandSection({ potential }: { potential: NonNullable<ArtistMarket["demand_potential"]> }) {
   const percent = (value: number) => `${Math.round(value * 100)}%`;
   return <section className="panel stack mt-4" aria-label="Artist Demand Potential">
     <h3>Artist Demand Potential</h3>
@@ -299,10 +200,6 @@ function DemandSection({ potential, signals }: {
       </li>
     )}</ul>
     {potential.comparable_artists.length > 0 && <p className="text-sm">Comparable artists with Romanian festival listings · {potential.comparable_artists.join(", ")}</p>}
-    {signals.length > 0 && <details><summary>Cited demand signals</summary>
-      <ul className="list-disc pl-5 text-sm">{signals.map((signal, index) =>
-        <li key={index}>{signal.kind.replaceAll("_", " ")} · {signal.claim} · {signal.status} · <SourceLink source={signal.source} /></li>)}</ul>
-    </details>}
     <details><summary>Limitations and method</summary>
       <ul className="list-disc pl-5 text-sm">{potential.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
       <p className="muted text-sm">{potential.method}</p>
@@ -315,17 +212,31 @@ function Profile({ profile, impact, onCompare }: {
   profile: ArtistProfile; impact?: ImpactContext | null; onCompare?: (artistIds: string[]) => void;
 }) {
   const market = profile.market;
-  const records = Object.entries(profile.metrics).filter(([, item]) => item.value !== null);
   const [unavailableImage, setUnavailableImage] = useState<string | null>(null);
+  const spotifyId = profile.identifiers.spotify;
   return (
     <div className="mt-4 border-t border-slate-200 pt-4">
-      {profile.image && profile.image.url !== unavailableImage && <figure className="artist-photo">
-        <img src={profile.image.url} alt={profile.name} referrerPolicy="no-referrer" loading="lazy"
-          onError={() => setUnavailableImage(profile.image?.url ?? null)} />
-        <figcaption className="muted">{profile.image.credit} · {profile.image.rights}</figcaption>
-      </figure>}
-      <h3 className="text-lg font-semibold">{profile.name}</h3>
-      {profile.genres.length > 0 && <p className="mt-2 text-sm">Genres · {profile.genres.join(", ")}</p>}
+      <div className="artist-profile-head">
+        {profile.image && profile.image.url !== unavailableImage && <figure className="artist-photo">
+          <img src={profile.image.url} alt={profile.name} referrerPolicy="no-referrer" loading="lazy"
+            onError={() => setUnavailableImage(profile.image?.url ?? null)} />
+          <figcaption className="muted">{profile.image.credit} · {profile.image.rights}</figcaption>
+        </figure>}
+        <div>
+          <h3 className="text-xl font-semibold">{profile.name}</h3>
+          <p className="artist-data-meta">{[profile.kind, profile.country && `Origin ${marketName(profile.country)}`,
+            profile.target_country && `Research market ${marketName(profile.target_country)}`,
+            profile.profile_status === "DEMO" ? "Demo artist" : null].filter(Boolean).join(" · ")}</p>
+          {profile.disambiguation && <p className="mt-1 text-sm">{profile.disambiguation}</p>}
+          {(profile.genres.length > 0 || profile.subgenres.length > 0) && <ul className="artist-genre-tags" aria-label="Genres">
+            {[...new Set([...profile.genres, ...profile.subgenres])].map(genre => <li key={genre}>{genre}</li>)}
+          </ul>}
+          {!!profile.intelligence?.aliases.length && <p className="artist-data-meta">Also known as {profile.intelligence.aliases.join(", ")}</p>}
+          {spotifyId && /^[a-zA-Z0-9]{22}$/.test(spotifyId) && <a className="text-sm underline" href={`https://open.spotify.com/artist/${spotifyId}`}
+            target="_blank" rel="noreferrer">Spotify profile</a>}
+          {profile.tags.length > 0 && <details className="text-sm"><summary>Provider tags</summary><p>{profile.tags.join(", ")}</p></details>}
+        </div>
+      </div>
       {!!profile.data_quality_warnings?.length && <section className="notice mt-3" aria-label="Data quality warnings">
         <h4>Data quality warnings</h4>
         <ul className="list-disc pl-5">{profile.data_quality_warnings.map((warning, index) =>
@@ -333,47 +244,10 @@ function Profile({ profile, impact, onCompare }: {
         )}</ul>
       </section>}
       {impact && <ImpactSection key={profile.id} artistId={profile.id} context={impact} onCompare={onCompare} />}
-      <IntelligenceSections profile={profile} />
+      <ArtistDossier profile={profile} />
       {market?.demand_potential && <details className="mt-4">
         <summary className="font-medium">Advanced Analysis · Demand Potential score and method</summary>
-        <DemandSection potential={market.demand_potential} signals={profile.research_signals ?? []} />
-      </details>}
-      {(records.length > 0 || profile.appearances.length > 0 || profile.similar_artists.length > 0) && <details className="mt-4">
-        <summary className="font-medium">Audience figures and evidence</summary>
-      {profile.similar_artists.length > 0 && (
-        <p className="text-sm">Similar artists · {profile.similar_artists.join(", ")}</p>
-      )}
-      {profile.appearances.length > 0 && <AppearanceList items={profile.appearances} />}
-      <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-        {records.filter(([, item]) => item.value !== null).map(([key, item]) => (
-          <div className="rounded border border-slate-200 p-3 text-sm" key={key}>
-            <dt className="font-medium">{("metric" in item ? item.metric : key).replaceAll("_", " ")}</dt>
-            <dd>{item.value === null ? "Unavailable" : `${item.value.toLocaleString()} ${item.unit}`} · {item.status}</dd>
-            {"geographic_scope" in item && item.value !== null && (
-              <dd className="mt-1 text-slate-700">
-                {item.geographic_scope}{item.period && ` · ${item.period}`}
-                <MeasurementCheck item={item} />
-                {item.validation_status && <p className="muted">Validation · {VALIDATION_LABELS[item.validation_status] ?? item.validation_status}</p>}
-              </dd>
-            )}
-            {item.value !== null && (
-              <dd className="mt-1 text-slate-700">
-                <SourceLink source={item.source} /> · <time dateTime={item.timestamp}>{item.timestamp.slice(0, 10)}</time>
-              </dd>
-            )}
-            {"evidence_excerpt" in item && item.evidence_excerpt && (
-              <dd className="mt-1">
-                <details>
-                  <summary className="cursor-pointer">Evidence</summary>
-                  <blockquote className="mt-1">{item.evidence_excerpt}</blockquote>
-                  <p className="mt-1 text-slate-600">{item.confidence_explanation}</p>
-                  {item.provider_measurement && <p className="muted break-all">{item.provider_measurement.endpoint} · {item.provider_measurement.field}</p>}
-                </details>
-              </dd>
-            )}
-          </div>
-        ))}
-      </dl>
+        <DemandSection potential={market.demand_potential} />
       </details>}
     </div>
   );

@@ -1,4 +1,32 @@
+import { apiUrl } from './apiBase';
 import type { Account, Invitation, UserRole } from '../types';
+
+const SESSION_STORAGE_KEY = 'boundle_session_token_v1';
+
+function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(SESSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setStoredToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(SESSION_STORAGE_KEY, token);
+    else localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = getStoredToken();
+  return {
+    ...(extra ?? {}),
+    ...(token ? { 'X-Boundle-Session': token } : {}),
+  };
+}
 
 async function parseJson<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -9,28 +37,34 @@ async function parseJson<T>(res: Response): Promise<T> {
 }
 
 export async function fetchCurrentUser(): Promise<Account | null> {
-  const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
+  const res = await fetch(apiUrl('/api/auth/me'), {
+    credentials: 'include',
+    headers: authHeaders(),
+  });
   if (!res.ok) return null;
   const data = (await res.json()) as { user?: Account | null };
   return data.user ?? null;
 }
 
 export async function loginAccount(email: string, password: string): Promise<Account> {
-  const res = await fetch('/api/auth/login', {
+  const res = await fetch(apiUrl('/api/auth/login'), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ email, password }),
   });
-  const data = await parseJson<{ user: Account }>(res);
+  const data = await parseJson<{ user: Account; token?: string }>(res);
+  if (data.token) setStoredToken(data.token);
   return data.user;
 }
 
 export async function logoutAccount(): Promise<void> {
-  await fetch('/api/auth/logout', {
+  await fetch(apiUrl('/api/auth/logout'), {
     method: 'POST',
-    credentials: 'same-origin',
-  });
+    credentials: 'include',
+    headers: authHeaders(),
+  }).catch(() => {});
+  setStoredToken(null);
 }
 
 export interface InvitationVerifyResult {
@@ -46,8 +80,8 @@ export interface InvitationVerifyResult {
 
 export async function verifyInvitationCode(code: string): Promise<InvitationVerifyResult> {
   const res = await fetch(
-    `/api/auth/invitations/verify?code=${encodeURIComponent(code.trim())}`,
-    { credentials: 'same-origin' }
+    apiUrl(`/api/auth/invitations/verify?code=${encodeURIComponent(code.trim())}`),
+    { credentials: 'include', headers: authHeaders() }
   );
   return parseJson<InvitationVerifyResult>(res);
 }
@@ -58,13 +92,14 @@ export async function signupWithInvitation(input: {
   email: string;
   password: string;
 }): Promise<Account> {
-  const res = await fetch('/api/auth/signup', {
+  const res = await fetch(apiUrl('/api/auth/signup'), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(input),
   });
-  const data = await parseJson<{ user: Account }>(res);
+  const data = await parseJson<{ user: Account; token?: string }>(res);
+  if (data.token) setStoredToken(data.token);
   return data.user;
 }
 
@@ -72,15 +107,18 @@ export async function fetchAccountsAndInvitations(): Promise<{
   accounts: Account[];
   invitations: Invitation[];
 }> {
-  const res = await fetch('/api/auth/accounts', { credentials: 'same-origin' });
+  const res = await fetch(apiUrl('/api/auth/accounts'), {
+    credentials: 'include',
+    headers: authHeaders(),
+  });
   return parseJson<{ accounts: Account[]; invitations: Invitation[] }>(res);
 }
 
 export async function createMemberInvitation(email?: string): Promise<Invitation> {
-  const res = await fetch('/api/auth/invitations', {
+  const res = await fetch(apiUrl('/api/auth/invitations'), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ email: email?.trim() || undefined }),
   });
   const data = await parseJson<{ invitation: Invitation }>(res);
@@ -88,10 +126,10 @@ export async function createMemberInvitation(email?: string): Promise<Invitation
 }
 
 export async function revokeMemberInvitation(invitationId: string): Promise<Invitation> {
-  const res = await fetch('/api/auth/invitations/revoke', {
+  const res = await fetch(apiUrl('/api/auth/invitations/revoke'), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ invitationId }),
   });
   const data = await parseJson<{ invitation: Invitation }>(res);
@@ -103,10 +141,10 @@ export async function updateAccountRole(
   role: UserRole,
   department?: string
 ): Promise<Account> {
-  const res = await fetch('/api/auth/accounts/role', {
+  const res = await fetch(apiUrl('/api/auth/accounts/role'), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ accountId, role, department }),
   });
   const data = await parseJson<{ account: Account }>(res);
@@ -114,10 +152,10 @@ export async function updateAccountRole(
 }
 
 export async function deleteAccountById(accountId: string): Promise<void> {
-  const res = await fetch('/api/auth/accounts/delete', {
+  const res = await fetch(apiUrl('/api/auth/accounts/delete'), {
     method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ accountId }),
   });
   await parseJson<{ ok: boolean }>(res);

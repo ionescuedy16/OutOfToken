@@ -211,8 +211,27 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
         const urlObj = new URL(req.url || '/', 'http://localhost');
         const pathname = urlObj.pathname;
 
+        const reqOrigin = req.headers.origin;
+        if (
+          pathname.startsWith('/api/') &&
+          reqOrigin &&
+          /^(?:https?:\/\/(?:tauri\.localhost|localhost|127\.0\.0\.1)(?::\d+)?|tauri:\/\/localhost)$/i.test(reqOrigin)
+        ) {
+          res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+          res.setHeader('Access-Control-Allow-Credentials', 'true');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Boundle-Session');
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+        }
+
         if (pathname.startsWith('/api/auth/')) {
-          const sessionToken = parseSessionCookie(req);
+          const headerToken = req.headers['x-boundle-session'];
+          const sessionToken =
+            (typeof headerToken === 'string' && headerToken.trim()) || parseSessionCookie(req);
           const actor = defaultAuthStore.getAccountBySessionToken(sessionToken);
 
           const handleAuthError = (error: unknown) => {
@@ -237,7 +256,7 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
                 String(body.password ?? '')
               );
               setSessionCookie(res, token);
-              return sendJson(res, 200, { user: account });
+              return sendJson(res, 200, { user: account, token });
             } catch (error) {
               return handleAuthError(error);
             }
@@ -264,7 +283,7 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
                 password: String(body.password ?? ''),
               });
               setSessionCookie(res, token);
-              return sendJson(res, 201, { user: account });
+              return sendJson(res, 201, { user: account, token });
             } catch (error) {
               return handleAuthError(error);
             }

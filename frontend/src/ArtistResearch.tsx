@@ -10,6 +10,8 @@ import type {
   DataObservation,
   MetricHistoryPoint,
   ProviderStatusResponse,
+  ResearchBudgetStatus,
+  ResearchMode,
   ResearchResult,
 } from "./contracts";
 
@@ -511,6 +513,106 @@ function Profile({
         )}
       </section>
 
+      {/* 5.5 LOCAL & HYBRID AI RESEARCH EVIDENCE */}
+      {(profile.market || result.providers?.length || result.usage || (profile.data_quality_warnings?.length ?? 0) > 0) && (
+        <section aria-label="Hybrid AI and local market intelligence" style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "12px", background: "#ffffff" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+            <h4 style={{ margin: 0, fontSize: "13px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+              Hybrid &amp; Local Market Intelligence ({targetCountry})
+            </h4>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "12px", color: "var(--muted, #5e5b53)" }}>
+              {result.mode && <span><strong>Mode:</strong> {result.mode}</span>}
+              {result.identity && <span><strong>Identity:</strong> {result.identity.status}</span>}
+              {profile.market?.relevance?.score != null && (
+                <span>
+                  <strong>{targetCountry} Relevance:</strong> {profile.market.relevance.score.toFixed(1)} / 100 (completeness {Math.round(profile.market.relevance.completeness * 100)}%)
+                </span>
+              )}
+              {result.usage && (
+                <span>
+                  <strong>{result.usage.model}:</strong>{" "}
+                  {result.usage.cached
+                    ? "cached answer"
+                    : `${result.usage.web_searches} searches · ${result.usage.input_tokens.toLocaleString()} in / ${result.usage.output_tokens.toLocaleString()} out · $${result.usage.estimated_cost_usd.toFixed(4)}`}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {result.providers && result.providers.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "8px", fontSize: "11.5px" }}>
+              {result.providers.map((step) => (
+                <span
+                  key={`${step.provider}-${step.detail}`}
+                  style={{
+                    border: "1px solid var(--rule, #d8d2c7)",
+                    background: step.status === "ok" ? "#eef5f2" : "#f7f4ec",
+                    padding: "2px 7px",
+                  }}
+                >
+                  <strong>{step.provider}:</strong> {step.status} · {step.detail}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {profile.market && profile.market.appearances.length > 0 && (
+            <div style={{ marginTop: "6px", fontSize: "12.5px" }}>
+              <strong>Historical {targetCountry} Festival Archive:</strong>{" "}
+              {profile.market.appearances.map((a, idx) => (
+                <span key={`${a.name}-${a.edition_year}-${idx}`} style={{ marginRight: "10px" }}>
+                  {a.source.url ? (
+                    <a className="underline" href={a.source.url} target="_blank" rel="noreferrer">
+                      {a.name} {a.edition_year || a.event_date || ""}
+                    </a>
+                  ) : (
+                    `${a.name} ${a.edition_year || a.event_date || ""}`
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {(() => {
+            const cited = available.filter(([key]) => key.startsWith("openai_") || key.startsWith("web_"));
+            if (!cited.length) return null;
+            return (
+              <div style={{ marginTop: "10px" }}>
+                <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "4px" }}>
+                  AI Cited Web Evidence ({cited.length})
+                </div>
+                <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "12.5px", display: "grid", gap: "6px" }}>
+                  {cited.map(([key, item]) => {
+                    const ev = item as ArtistEvidence;
+                    return (
+                      <li key={key}>
+                        <strong>{metricNameOf(key, item).replaceAll("_", " ")}</strong>: {formatMetricValue(item)}{" "}
+                        · {item.status} · {sourceLink(item)}
+                        {ev.evidence_excerpt && (
+                          <div className="muted" style={{ fontSize: "12px", marginTop: "2px" }}>
+                            &ldquo;{ev.evidence_excerpt}&rdquo;
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })()}
+
+          {profile.data_quality_warnings && profile.data_quality_warnings.length > 0 && (
+            <div style={{ marginTop: "8px", fontSize: "12px", color: "#9b2c1d" }}>
+              {profile.data_quality_warnings.map((w) => (
+                <p key={w.code} style={{ margin: "2px 0" }}>
+                  <strong>{w.code}:</strong> {w.message}
+                </p>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* 6. DATA QUALITY & PROVENANCE */}
       <section aria-label="Data quality and provenance" style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "12px", background: "#f7f4ec" }}>
         <h4 style={{ margin: "0 0 8px", fontSize: "13px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
@@ -595,6 +697,8 @@ function loadSavedSelection(): { artistId: string; country: string } | null {
 export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist: ForecastArtist) => void }) {
   const [savedSel] = useState(() => loadSavedSelection());
   const [providerStatus, setProviderStatus] = useState<ProviderStatusResponse | null>(null);
+  const [usageStatus, setUsageStatus] = useState<ResearchBudgetStatus | null>(null);
+  const [researchMode, setResearchMode] = useState<ResearchMode>("local");
   const [savedArtists, setSavedArtists] = useState<SavedArtistItem[]>([]);
   const [results, setResults] = useState<ArtistSearch | null>(null);
   const [country, setCountry] = useState(savedSel?.country || "RO");
@@ -608,6 +712,12 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
     request<ProviderStatusResponse>("/api/providers/status")
       .then(setProviderStatus)
       .catch(() => setProviderStatus(null));
+    request<ResearchBudgetStatus>("/api/research/usage")
+      .then((u) => {
+        setUsageStatus(u);
+        if (u.default_mode) setResearchMode(u.default_mode);
+      })
+      .catch(() => setUsageStatus(null));
     request<SavedArtistItem[]>("/api/artists/saved")
       .then(setSavedArtists)
       .catch(() => setSavedArtists([]));
@@ -639,7 +749,11 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
     setShowAllMatches(false);
     setError("");
     try {
-      setResults(await request<ArtistSearch>(`/api/artists/search?name=${encodeURIComponent(name)}`));
+      setResults(
+        await request<ArtistSearch>(
+          `/api/artists/search?name=${encodeURIComponent(name)}&country=${encodeURIComponent(String(form.get("country")).toUpperCase())}`,
+        ),
+      );
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Search failed.");
     } finally {
@@ -656,10 +770,43 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
       setHistory([]);
     }
     try {
-      const res = await send<ResearchResult>(`/api/artists/${refresh ? "refresh" : "research"}`, {
-        artist_id: id,
-        country: targetCountry,
+      let res: ResearchResult | null = null;
+      const streamResp = await fetch(`/api/artists/research/stream?refresh=${refresh ? "true" : "false"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ artist_id: id, country: targetCountry, mode: researchMode }),
       });
+      if (streamResp.ok && streamResp.body) {
+        const reader = streamResp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const evt = JSON.parse(line) as { type: string; label?: string; data?: ResearchResult; detail?: unknown };
+            if (evt.type === "stage" && evt.label) {
+              setBusy(`${evt.label} (${researchMode})...`);
+            } else if (evt.type === "result" && evt.data) {
+              res = evt.data;
+            } else if (evt.type === "error") {
+              const msg = typeof evt.detail === "string" ? evt.detail : "Research failed.";
+              throw new Error(msg);
+            }
+          }
+        }
+      }
+      if (!res) {
+        res = await send<ResearchResult>(`/api/artists/${refresh ? "refresh" : "research"}`, {
+          artist_id: id,
+          country: targetCountry,
+          mode: researchMode,
+        });
+      }
       setProfile(res);
       try {
         window.localStorage.setItem(
@@ -673,8 +820,8 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
         .then(setHistory)
         .catch(() => setHistory([]));
       request<SavedArtistItem[]>("/api/artists/saved").then(setSavedArtists).catch(() => {});
-      // Refresh provider health strip after a live call
       request<ProviderStatusResponse>("/api/providers/status").then(setProviderStatus).catch(() => {});
+      request<ResearchBudgetStatus>("/api/research/usage").then(setUsageStatus).catch(() => {});
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Research failed.");
     } finally {
@@ -751,8 +898,27 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
               onChange={(e) => setCountry(e.target.value.toUpperCase())}
             />
           </label>
+          <label className="w-44 text-sm font-medium">
+            Research mode
+            <select
+              aria-label="Research mode"
+              className={input}
+              value={researchMode}
+              onChange={(e) => setResearchMode(e.target.value as ResearchMode)}
+            >
+              <option value="hybrid">Hybrid (Recommended)</option>
+              <option value="ai">OpenAI Web AI</option>
+              <option value="local">Local (DDGS + Qwen)</option>
+              <option value="quick">Quick (Providers only)</option>
+            </select>
+          </label>
           <button type="submit" className={action}>Search artists</button>
         </fieldset>
+        {usageStatus?.configured && (
+          <p className="muted" style={{ marginTop: "6px", fontSize: "12px" }}>
+            AI Researcher: <strong>{usageStatus.model}</strong> · Budget used: ${usageStatus.spent_usd.toFixed(4)} / ${usageStatus.budget_usd.toFixed(2)} ({usageStatus.requests} request{usageStatus.requests === 1 ? "" : "s"})
+          </p>
+        )}
       </form>
 
       {savedArtists.length > 0 && (

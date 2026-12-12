@@ -1,4 +1,4 @@
-import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from pydantic import ValidationError
 
 from backend.models.contracts import (
-    ArtistEvidence, ArtistProfile, CatalogClaim, DataSource, DataStatus, EventAppearance,
+    ArtistEvidence, ArtistProfile, DataSource, DataStatus, EventAppearance,
 )
 from backend.models.research import ArtistCandidate, ManualArtist
 from backend.providers.http import ProviderError
@@ -25,14 +25,12 @@ def musicbrainz_id(raw: str) -> str:
 
 
 def observation(
-    metric, value, unit, source, status, *, scope, period, excerpt, explanation, timestamp=None, published_on=None,
+    metric, value, unit, source, status, *, scope, period, excerpt, explanation, timestamp=None,
 ):
     return ArtistEvidence(
         metric=metric, value=value, unit=unit, source=source, status=status,
         timestamp=timestamp or datetime.now(UTC), uncertainty=None, geographic_scope=scope,
-        period=period, evidence_excerpt=excerpt, confidence_explanation=explanation, published_on=published_on,
-        provenance_type={DataStatus.VERIFIED: "reported", DataStatus.USER_PROVIDED: "reported",
-                         DataStatus.ESTIMATED: "inferred", DataStatus.DEMO: "synthetic"}.get(status),
+        period=period, evidence_excerpt=excerpt, confidence_explanation=explanation,
     )
 
 
@@ -72,156 +70,27 @@ class MusicBrainzProvider:
 
     def profile(self, artist_id, target_country):
         mbid = musicbrainz_id(artist_id.removeprefix("mb:"))
-        # Try aliases+genres+url-rels+release-groups first (omitting bloated artist-credits);
-        # fall back to aliases+genres+url-rels if a prolific artist exceeds size or timeout limits.
-        try:
-            data = self.http.get_json(
-                f"{self.endpoint}/{mbid}", key="musicbrainz.org",
-                params={"fmt": "json", "inc": "aliases+genres+url-rels+release-groups", "type": "album|ep"},
-                timeout=12.0,
-            )
-        except ProviderError as err:
-            if err.category not in {"invalid_response", "timeout"}:
-                raise
-            data = self.http.get_json(
-                f"{self.endpoint}/{mbid}", key="musicbrainz.org",
-                params={"fmt": "json", "inc": "aliases+genres+url-rels"},
-                timeout=12.0,
-            )
+        data = self.http.get_json(
+            f"{self.endpoint}/{mbid}", key="musicbrainz.org",
+            params={"fmt": "json", "inc": "url-rels+aliases"},
+        )
         identity = self.candidate(data)
         if identity.id != artist_id:
-            raise ProviderError("MusicBrainz returned a different identity", category="invalid_response", provider="MusicBrainz")
-        profile = profile_from_candidate(identity, target_country)
-        now = datetime.now(UTC)
-        for key, category in (("aliases", "alias"), ("genres", "genre")):
-            names = unique_strings(record.get("name") for record in data.get(key, []) if isinstance(record, dict))
-            for name in names[:30]:
-                profile.catalog_claims.append(CatalogClaim(
-                    category=category, value=name, source=identity.source, collected_at=now,
-                    status=DataStatus.VERIFIED, evidence=f"MusicBrainz artist lookup {key} field: {name}",
-                ))
-            if key == "genres":
-                profile.genres = names[:30]
-        # Extract cross-provider IDs and official links from url-rels
-        from backend.providers.music_intelligence import extract_provider_id_from_url
-        for rel in (data.get("relations") or [])[:50]:
-            if not isinstance(rel, dict):
-                continue
-            resource = (rel.get("url") or {}).get("resource") if isinstance(rel.get("url"), dict) else None
-            if not isinstance(resource, str) or not resource.startswith("https://"):
-                continue
-            rel_type = str(rel.get("type") or "").lower()
-            extracted = extract_provider_id_from_url(resource)
-            if extracted:
-                prov_key, ext_id = extracted
-                profile.identifiers.setdefault(prov_key, ext_id)
-            if rel_type in {"official homepage", "social network", "streaming", "youtube", "wikidata"}:
-                profile.catalog_claims.append(CatalogClaim(
-                    category="social_indicator" if rel_type != "official homepage" else "official_link",
-                    value=resource, source=identity.source, collected_at=now,
-                    status=DataStatus.VERIFIED, evidence=f"MusicBrainz {rel_type} link.",
-                ))
-        # Also handle inline release-groups if provided (e.g. in unit tests), else fetch bounded page
-        inline_groups = data.get("release-groups")
-        if isinstance(inline_groups, list):
-            self.add_releases(profile, inline_groups, mbid, now)
-        else:
-            try:
-                rg_data = self.http.get_json(
-                    "https://musicbrainz.org/ws/2/release-group", key="musicbrainz.org",
-                    params={"artist": mbid, "type": "album|ep", "limit": 12, "fmt": "json"},
-                    timeout=10.0, attempts=2,
-                )
-                self.add_releases(profile, rg_data.get("release-groups") or [], mbid, now)
-            except ProviderError:
-                pass
-        return profile
-
-    @staticmethod
-    def add_releases(profile, groups, mbid, collected_at):
-        if not isinstance(groups, list):
-            return
-        releases = []
-        seen = set()
-        for record in groups[:25]:
-            if not isinstance(record, dict):
-                continue
-            title = record.get("title")
-            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 500:
-                continue
-            try:
-                release_id = musicbrainz_id(record["id"])
-            except (KeyError, ProviderError):
-                continue
-            if release_id in seen:
-                continue
-            seen.add(release_id)
-            released = record.get("first-release-date") or ""
-            if not isinstance(released, str) or len(released) > 10:
-                released = ""
-            evidence = f"First release: {released}." if released else "First release date unavailable."
-            source = DataSource(platform="MusicBrainz", url=f"https://musicbrainz.org/release-group/{release_id}",
-                                label="Community-maintained release group")
-            releases.append((released, CatalogClaim(
-                category="release", value=title, source=source, collected_at=collected_at,
-                status=DataStatus.VERIFIED, evidence=evidence,
-            )))
-            credits = record.get("artist-credit")
-            if not isinstance(credits, list):
-                continue
-            for credit in credits[:12]:
-                artist = credit.get("artist", {}) if isinstance(credit, dict) else {}
-                if not isinstance(artist, dict) or not isinstance(artist.get("id"), str) or artist["id"] == mbid:
-                    continue
-                collaborator = artist.get("name")
-                if isinstance(collaborator, str) and 1 <= len(collaborator.strip()) <= 160:
-                    profile.catalog_claims.append(CatalogClaim(
-                        category="collaboration", value=collaborator, source=source, collected_at=collected_at,
-                        status=DataStatus.VERIFIED, evidence=f"Co-credited on {title}.",
-                    ))
-        profile.catalog_claims.extend(claim for _, claim in sorted(releases, key=lambda row: row[0], reverse=True)[:12])
-
-
-class ListenBrainzProvider:
-    endpoint = "https://api.listenbrainz.org/1/popularity/artist"
-
-    def __init__(self, http):
-        self.http = http
-
-    def enrich(self, artist):
-        mbid = artist.identifiers.get("musicbrainz")
-        if not mbid:
-            return artist
-        mbid = musicbrainz_id(mbid)
-        try:
-            rows = json.loads(self.http.fetch(
-                "POST", self.endpoint, key="api.listenbrainz.org", attempts=2, max_bytes=32_000,
-                json={"artist_mbids": [mbid]},
-            ))
-        except ValueError:
-            raise ProviderError("ListenBrainz returned invalid JSON") from None
-        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) or rows[0].get("artist_mbid") != mbid:
-            raise ProviderError("ListenBrainz did not confirm the requested MusicBrainz identifier")
-        row = rows[0]
-        if all(row.get(field) is None for field in ("total_user_count", "total_listen_count")):
-            return artist
-        source = DataSource(platform="ListenBrainz", url=f"https://listenbrainz.org/artist/{mbid}/",
-                            label="Public artist popularity API")
-        now = datetime.now(UTC)
-        for field, metric, unit in (("total_user_count", "platform_listeners", "listeners"),
-                                    ("total_listen_count", "platform_playcount", "plays")):
-            count = row.get(field)
-            if type(count) is int and 0 <= count <= 10**15:
-                artist.metrics[f"listenbrainz_{metric}"] = observation(
-                    metric, count, unit, source, DataStatus.VERIFIED,
-                    scope="Worldwide ListenBrainz contributors",
-                    period=f"Cumulative platform snapshot as of {now.date().isoformat()}",
-                    excerpt=f'"{field}": {count}',
-                    explanation="Public listens submitted to ListenBrainz and linked to this MusicBrainz artist ID.",
-                    timestamp=now,
-                )
-        if any(metric.source == source for metric in artist.metrics.values()) and source not in artist.sources:
-            artist.sources.append(source)
+            raise ProviderError("MusicBrainz returned a different identity")
+        # A curated Wikidata link lets web research reach the exact Wikipedia articles.
+        for relation in data.get("relations") or []:
+            target = ((relation or {}).get("url") or {}).get("resource", "") if isinstance(relation, dict) else ""
+            match = re.fullmatch(r"https://www\.wikidata\.org/wiki/(Q[1-9]\d{0,11})", target)
+            if relation.get("type") == "wikidata" and match:
+                identity.identifiers["wikidata"] = match[1]
+                break
+        artist = profile_from_candidate(identity, target_country)
+        from backend.models.contracts import ArtistIntelligence
+        aliases = unique_strings(row["name"] for row in data.get("aliases") or [] if isinstance(row, dict)
+                                 and row.get("type") == "Artist name" and isinstance(row.get("name"), str)
+                                 and len(row["name"].strip()) >= 4 and normalize(row["name"]) != normalize(artist.name))
+        if aliases:
+            artist.intelligence = ArtistIntelligence(aliases=aliases[:15])
         return artist
 
 
@@ -232,38 +101,26 @@ class LastFMProvider:
 
     def enrich(self, artist):
         mbid = artist.identifiers.get("musicbrainz")
-        record = None
-        if mbid:
-            data = self.http.get_json(
-                "https://ws.audioscrobbler.com/2.0/", key="ws.audioscrobbler.com",
-                params={"method": "artist.getinfo", "mbid": mbid, "api_key": self.api_key, "format": "json"},
-            )
-            candidate = data.get("artist")
-            if isinstance(candidate, dict) and candidate.get("mbid") == mbid:
-                record = candidate
-            else:
-                raise ProviderError("Last.fm did not confirm the MusicBrainz identifier", category="invalid_response", provider="Last.fm")
-        else:
-            data = self.http.get_json(
-                "https://ws.audioscrobbler.com/2.0/", key="ws.audioscrobbler.com",
-                params={"method": "artist.getinfo", "artist": artist.name, "api_key": self.api_key, "format": "json"},
-            )
-            candidate = data.get("artist")
-            if not isinstance(candidate, dict) or normalize(str(candidate.get("name") or "")) != normalize(artist.name):
-                raise ProviderError("Last.fm did not confirm the artist name", category="not_found", provider="Last.fm")
-            record = candidate
+        if not mbid:
+            return artist
+        data = self.http.get_json(
+            "https://ws.audioscrobbler.com/2.0/", key="ws.audioscrobbler.com",
+            params={"method": "artist.getinfo", "mbid": mbid, "api_key": self.api_key, "format": "json"},
+        )
+        record = data.get("artist")
+        if not isinstance(record, dict) or record.get("mbid") != mbid:
+            raise ProviderError("Last.fm did not confirm the MusicBrainz identifier")
         try:
             source = DataSource(platform="Last.fm", url=record["url"], label="Artist.getInfo")
         except (KeyError, ValidationError):
-            raise ProviderError("Last.fm did not return a usable artist source", category="invalid_response", provider="Last.fm") from None
+            raise ProviderError("Last.fm did not return a usable artist source") from None
         if source.url.host not in {"last.fm", "www.last.fm"} or source.url.username or source.url.password:
-            raise ProviderError("Unexpected Last.fm evidence URL", category="invalid_response", provider="Last.fm")
+            raise ProviderError("Unexpected Last.fm evidence URL")
         stats = record.get("stats") or {}
         timestamp = datetime.now(UTC)
-        # Keep Last.fm listeners and scrobbles strictly separated from Spotify monthly listeners
         for key, metric, unit in (
-            ("listeners", "lastfm_listeners", "listeners"),
-            ("playcount", "lastfm_scrobbles", "scrobbles"),
+            ("listeners", "platform_listeners", "listeners"),
+            ("playcount", "platform_playcount", "plays"),
         ):
             raw = stats.get(key)
             if isinstance(raw, (str, int)) and str(raw).isascii() and str(raw).isdigit() and len(str(raw)) <= 15:
@@ -271,14 +128,13 @@ class LastFMProvider:
                     metric, int(raw), unit, source, DataStatus.VERIFIED, scope="Worldwide (Last.fm)",
                     period=f"Cumulative platform snapshot as of {timestamp.date().isoformat()}",
                     excerpt=f'"{key}": "{raw}"',
-                    explanation="Direct Last.fm API field (separate from Spotify monthly listeners).", timestamp=timestamp,
+                    explanation="Direct Last.fm API field for the selected MusicBrainz ID.", timestamp=timestamp,
                 )
         tags = (record.get("tags") or {}).get("tag") or []
-        artist.tags = unique_strings(artist.tags + [tag.get("name") for tag in tags if isinstance(tag, dict)])
+        artist.tags = unique_strings(tag.get("name") for tag in tags if isinstance(tag, dict))
         related = (record.get("similar") or {}).get("artist") or []
-        artist.similar_artists = unique_strings(artist.similar_artists + [item.get("name") for item in related if isinstance(item, dict)])
-        if source not in artist.sources:
-            artist.sources.append(source)
+        artist.similar_artists = unique_strings(item.get("name") for item in related if isinstance(item, dict))
+        artist.sources.append(source)
         return artist
 
 

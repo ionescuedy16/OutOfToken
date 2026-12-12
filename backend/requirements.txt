@@ -1,6 +1,8 @@
+# Core application: Soundcharts, MusicBrainz, historical CSVs and OpenAI web research.
 fastapi>=0.115,<1
 pydantic>=2.10,<3
 uvicorn>=0.34,<1
 numpy>=2,<3
 httpx>=0.28,<1
-beautifulsoup4>=4.12,<5
+# Official OpenAI SDK for Responses API web research (primary AI research path).
+openai>=3.60,<4

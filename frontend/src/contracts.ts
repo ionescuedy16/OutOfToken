@@ -49,6 +49,49 @@ export interface ArtistSearch {
   notices: string[];
 }
 
+export type ResearchMode = "hybrid" | "ai" | "local" | "quick";
+
+export interface ResearchProviderStep {
+  provider: string;
+  status: string;
+  detail: string;
+}
+
+export interface ResearchUsageSummary {
+  model: string;
+  cached: boolean;
+  web_searches: number;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: number;
+}
+
+export interface ResearchBudgetStatus {
+  configured: boolean;
+  model: string | null;
+  requests: number;
+  spent_usd: number;
+  budget_usd: number;
+  max_requests?: number;
+  web_searches?: number;
+  default_mode: ResearchMode;
+}
+
+export interface MarketAppearance {
+  name: string;
+  event_date: string | null;
+  edition_year: number | null;
+  performance_status: string | null;
+  status: DataStatus;
+  source: DataSource;
+}
+
+export interface ArtistMarketSummary {
+  country: string;
+  appearances: MarketAppearance[];
+  relevance: { score: number | null; completeness: number; confidence?: number | null };
+}
+
 export interface ResearchResult {
   collected_at?: string | null;
   missing_fields?: string[];
@@ -56,6 +99,10 @@ export interface ResearchResult {
   provider_usage?: Record<string, number | boolean>;
   providers_used?: string[];
   provider_errors?: Record<string, string>;
+  providers?: ResearchProviderStep[];
+  mode?: ResearchMode;
+  usage?: ResearchUsageSummary | null;
+  identity?: { status: string; evidence: string[] } | null;
   stale?: boolean;
   profile: ArtistProfile;
   cached: boolean;
@@ -115,6 +162,8 @@ export interface ArtistProfile {
   subgenres: string[];
   similar_artists: string[];
   appearances: EventAppearance[];
+  market?: ArtistMarketSummary | null;
+  data_quality_warnings?: { code: string; message: string }[];
 }
 
 export interface HistoricalEvent {

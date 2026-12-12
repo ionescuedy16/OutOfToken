@@ -23,6 +23,24 @@ from backend.services.simulation_service import SimulationService
 from backend.simulation_routes import build_simulation_router
 
 
+def _load_dotenv() -> None:
+    env_path = ROOT / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key:
+            os.environ.setdefault(key, value)
+
+
+_load_dotenv()
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     service: Literal["crowdos"]

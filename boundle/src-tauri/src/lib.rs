@@ -57,8 +57,8 @@ fn spawn_local_servers_async(slot: Arc<Mutex<Vec<Child>>>) {
             return;
         };
 
-        // 1. BundleForge Node/Vite API (port 5173)
-        if !http_ok(5173, "/api/ai/status") {
+        // 1. Boundle Node/Vite API (port 5173)
+        if !http_ok(5173, "/api/auth/me") {
             #[cfg(target_os = "windows")]
             let mut cmd = {
                 let mut c = Command::new("cmd");

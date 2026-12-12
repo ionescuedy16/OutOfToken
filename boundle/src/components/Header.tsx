@@ -13,7 +13,7 @@ import {
   Radio,
   Folder,
 } from 'lucide-react';
-import type { AIMode, Workspace } from '../types';
+import type { AdminRole, AIMode, Workspace } from '../types';
 
 export type ViewMode = 'user' | 'admin';
 export type AdminTab = 'studio' | 'blueprint' | 'tests' | 'monitor';
@@ -23,12 +23,14 @@ interface SidebarProps {
   activeWorkspace: Workspace;
   viewMode: ViewMode;
   adminTab: AdminTab;
+  adminRole: AdminRole;
   aiMode: AIMode;
   aiProviderLabel: string;
   monitorRunCount: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSelectWorkspace: (id: string) => void;
+  onChangeAdminRole: (role: AdminRole) => void;
   onNavigate: (mode: ViewMode, tab?: AdminTab) => void;
   onOpenNewWorkspace: () => void;
   onOpenEditStack: () => void;
@@ -47,17 +49,23 @@ export function Sidebar({
   activeWorkspace,
   viewMode,
   adminTab,
+  adminRole,
   aiMode,
   aiProviderLabel,
   monitorRunCount,
   mobileOpen,
   onCloseMobile,
   onSelectWorkspace,
+  onChangeAdminRole,
   onNavigate,
   onOpenNewWorkspace,
   onOpenEditStack,
   onResetDemo,
 }: SidebarProps) {
+  const departments = activeWorkspace.departments?.length
+    ? activeWorkspace.departments
+    : ['Product & Tech', 'Marketing', 'Producție & Ops', 'Financiar'];
+  const isSuperAdmin = adminRole.kind === 'super_admin';
   const publicBundleCount = activeWorkspace.bundles.filter((b) => b.isPublic).length;
 
   const navItems: Array<{
@@ -158,11 +166,14 @@ export function Sidebar({
             onNavigate('admin', 'studio');
             onCloseMobile();
           }}
-          className="flex items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-[#141414] rounded-md"
+          aria-label="Boundle Home"
+          className="flex items-center text-left focus-visible:outline-2 focus-visible:outline-[#141414] rounded-md"
         >
-          <span className="text-[19px] font-bold tracking-[-0.03em] text-[#141414]">
-            BundleForge
-          </span>
+          <img
+            src="/boundle-logo.png"
+            alt="Boundle"
+            className="h-6 w-auto object-contain"
+          />
         </button>
         <button
           type="button"
@@ -293,38 +304,65 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Bottom Profile / Stack & Reset Footer */}
-      <div className="mt-6 flex items-center justify-between gap-2 border-t border-[#EAEAE4] pt-4 px-1">
-        <button
-          type="button"
-          onClick={() => {
-            onOpenEditStack();
-            onCloseMobile();
-          }}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition hover:bg-[#F4F3EE]"
-        >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F4F3EE] text-[#141414]">
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate text-[12.5px] font-medium text-[#141414]">
-              Stack &amp; Gate
-            </span>
-            <span className="block truncate text-[11px] text-[#8A8983]">
-              {(activeWorkspace.canvasGate?.canvasFile ?? 'BundleForge Idea Filter.canvas').replace('.canvas', '')}
-            </span>
-          </span>
-        </button>
+      {/* Bottom Role Switcher (Super Admin vs Department Admin) + Stack & Reset */}
+      <div className="mt-5 space-y-2.5 border-t border-[#EAEAE4] pt-3.5 px-1">
+        <label className="block px-1 text-[10.5px] font-medium uppercase tracking-wider text-[#8A8983]">
+          Rol Admin Activ
+          <select
+            value={adminRole.kind === 'super_admin' ? '__super__' : adminRole.department}
+            onChange={(e) => {
+              const val = e.target.value;
+              onChangeAdminRole(
+                val === '__super__'
+                  ? { kind: 'super_admin' }
+                  : { kind: 'dept_admin', department: val }
+              );
+            }}
+            className="mt-1 block w-full rounded-xl border border-[#DFDED7] bg-[#F6F5EF] px-2.5 py-1.5 text-xs font-semibold normal-case tracking-normal text-[#141414] focus:border-[#141414] focus:outline-none"
+          >
+            <option value="__super__">Super Admin (Toate dep.)</option>
+            {departments.map((dept) => (
+              <option key={dept} value={dept}>
+                Dept Admin · {dept}
+              </option>
+            ))}
+          </select>
+        </label>
 
-        <button
-          type="button"
-          onClick={onResetDemo}
-          title="Reset all demo workspaces and Monitor runs"
-          aria-label="Reset demo data"
-          className="rounded-lg p-2 text-[#62625E] transition hover:bg-[#F4F3EE] hover:text-[#141414]"
-        >
-          <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
-        </button>
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenEditStack();
+              onCloseMobile();
+            }}
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition hover:bg-[#F4F3EE]"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F4F3EE] text-[#141414]">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[12.5px] font-medium text-[#141414]">
+                {isSuperAdmin ? 'Memory & Rules' : 'Stack & Gate'}
+              </span>
+              <span className="block truncate text-[11px] text-[#8A8983]">
+                {(activeWorkspace.canvasGate?.canvasFile ?? 'BundleForge Idea Filter.canvas').replace('.canvas', '')}
+              </span>
+            </span>
+          </button>
+
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={onResetDemo}
+              title="Reset all demo workspaces and Monitor runs"
+              aria-label="Reset demo data"
+              className="rounded-lg p-2 text-[#62625E] transition hover:bg-[#F4F3EE] hover:text-[#141414]"
+            >
+              <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );

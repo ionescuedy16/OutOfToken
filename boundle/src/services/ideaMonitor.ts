@@ -130,7 +130,15 @@ export function defaultCanvasForWorkspace(workspace: Workspace): string {
 }
 
 export function isGateEnforced(workspace: Workspace): boolean {
-  return workspace.canvasGate?.enforceGate ?? true;
+  if (workspace.canvasGate?.publishPolicy) {
+    return workspace.canvasGate.publishPolicy === 'gate_enforced';
+  }
+  return workspace.canvasGate?.enforceGate ?? false;
+}
+
+export function getPublishPolicy(workspace: Workspace): 'auto_draft' | 'auto_public' | 'gate_enforced' {
+  if (workspace.canvasGate?.publishPolicy) return workspace.canvasGate.publishPolicy;
+  return workspace.canvasGate?.enforceGate ? 'gate_enforced' : 'auto_draft';
 }
 
 const PREFIX = 'bundleforge_idea_run_v1:';
@@ -191,6 +199,23 @@ function subscribe(listener: () => void) {
 
 export function useIdeaRuns() {
   return useSyncExternalStore(subscribe, () => runs);
+}
+
+export function mergeExternalRuns(externalRuns: IdeaRun[]) {
+  if (!Array.isArray(externalRuns) || externalRuns.length === 0) return;
+  let changed = false;
+  for (const ext of externalRuns) {
+    if (!ext?.id || !Array.isArray(ext.events) || ext.events.length === 0) continue;
+    if (runs.some((r) => r.id === ext.id)) continue;
+    try {
+      localStorage.setItem(`${PREFIX}${ext.id}`, JSON.stringify(ext));
+    } catch {
+      // Ignore storage errors
+    }
+    runs = [ext, ...runs].sort((a, b) => b.createdAt - a.createdAt);
+    changed = true;
+  }
+  if (changed) notify();
 }
 
 function subscribeToLocations(listener: () => void) {
@@ -341,7 +366,7 @@ export async function reviewIdeaWithGate(
   recordIdeaStep(
     id,
     'gate_running',
-    `CanvasGate rulează ${targetCanvas} (0 apeluri model).`,
+    `CanvasGate rulează ${targetCanvas} (reguli deterministe locale · 0 apeluri LLM).`,
     { facts, gate: null }
   );
   try {

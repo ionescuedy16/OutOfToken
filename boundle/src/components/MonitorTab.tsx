@@ -295,7 +295,7 @@ function RunDetail({
               {run.gate.runId}
             </code>
             <span className="ml-2 text-[#8A8983]">
-              ({run.gate.modelCalls ?? 0} apeluri model)
+              (CanvasGate executat local · {run.gate.modelCalls ?? 0} apeluri LLM)
             </span>
           </div>
           <button

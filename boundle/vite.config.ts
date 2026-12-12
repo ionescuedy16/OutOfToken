@@ -4,6 +4,14 @@ import tailwindcss from '@tailwindcss/vite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { reviewCanvasGate } from './server/canvasGateReview';
 import {
+  applyMobileCommit,
+  applyMobileVote,
+  getSharedState,
+  setSharedWorkspaces,
+  type MobileCommitPayload,
+} from './server/sharedState';
+import type { Workspace } from './src/types';
+import {
   listCanvasGateWorkflows,
   readHybridInput,
   readIdeaGateInput,
@@ -179,6 +187,59 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
     name: 'bundleforge-api',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
+        if (req.url?.startsWith('/api/shared/')) {
+          if (req.url === '/api/shared/state' && req.method === 'GET') {
+            return sendJson(res, 200, getSharedState());
+          }
+          if (req.url === '/api/shared/workspaces' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req);
+              const workspaces = Array.isArray(body.workspaces) ? (body.workspaces as Workspace[]) : null;
+              if (!workspaces) return sendJson(res, 400, { error: 'Missing workspaces array' });
+              const runs = Array.isArray(body.runs)
+                ? (body.runs as Array<Record<string, unknown>>)
+                : undefined;
+              return sendJson(res, 200, setSharedWorkspaces(workspaces, runs));
+            } catch (error) {
+              return sendJson(res, 400, {
+                error: error instanceof Error ? error.message : 'Invalid shared workspaces payload',
+              });
+            }
+          }
+          if (req.url === '/api/shared/mobile-commit' && req.method === 'POST') {
+            try {
+              const body = (await readJsonBody(req)) as unknown as MobileCommitPayload;
+              return sendJson(res, 200, applyMobileCommit(body));
+            } catch (error) {
+              return sendJson(res, 400, {
+                error: error instanceof Error ? error.message : 'Failed to apply mobile commit',
+              });
+            }
+          }
+          if (req.url === '/api/shared/vote' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req);
+              if (
+                typeof body.workspaceId !== 'string' ||
+                typeof body.bundleId !== 'string' ||
+                typeof body.delta !== 'number'
+              ) {
+                return sendJson(res, 400, { error: 'Invalid vote payload' });
+              }
+              return sendJson(
+                res,
+                200,
+                applyMobileVote(body.workspaceId, body.bundleId, body.delta)
+              );
+            } catch (error) {
+              return sendJson(res, 400, {
+                error: error instanceof Error ? error.message : 'Failed to apply vote',
+              });
+            }
+          }
+          return next();
+        }
+
         if (!req.url?.startsWith('/api/ai/')) return next();
 
         if (req.url === '/api/ai/status' && req.method === 'GET') {

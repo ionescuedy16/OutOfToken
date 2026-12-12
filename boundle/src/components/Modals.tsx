@@ -9,12 +9,12 @@ import {
   CheckCircle2,
   Loader2,
 } from 'lucide-react';
-import type { Workspace, WorkspaceCanvasGateConfig } from '../types';
+import type { PublishPolicy, Workspace, WorkspaceCanvasGateConfig } from '../types';
 import {
   DEFAULT_CANVAS_FILE,
   defaultCanvasForWorkspace,
   fetchAvailableCanvases,
-  isGateEnforced,
+  getPublishPolicy,
   validateWorkspaceCanvas,
   type CanvasValidationResult,
 } from '../services/ideaMonitor';
@@ -22,23 +22,37 @@ import {
 interface EditStackDrawerProps {
   isOpen: boolean;
   workspace: Workspace;
+  isSuperAdmin: boolean;
   onClose: () => void;
-  onSaveProfile: (newStack: string[], canvasGate: WorkspaceCanvasGateConfig) => void;
+  onSaveProfile: (
+    newStack: string[],
+    canvasGate: WorkspaceCanvasGateConfig,
+    departments: string[]
+  ) => void;
+  onClearWorkspaceMemory: () => void;
 }
 
 export function EditStackDrawer({
   isOpen,
   workspace,
+  isSuperAdmin,
   onClose,
   onSaveProfile,
+  onClearWorkspaceMemory,
 }: EditStackDrawerProps) {
   const [stack, setStack] = useState<string[]>(workspace.techStack);
   const [newTech, setNewTech] = useState('');
+  const [departments, setDepartments] = useState<string[]>(
+    workspace.departments?.length
+      ? workspace.departments
+      : ['Product & Tech', 'Marketing', 'Producție & Ops', 'Financiar']
+  );
+  const [newDept, setNewDept] = useState('');
   const [canvasFile, setCanvasFile] = useState<string>(() =>
     defaultCanvasForWorkspace(workspace)
   );
-  const [enforceGate, setEnforceGate] = useState<boolean>(() =>
-    isGateEnforced(workspace)
+  const [publishPolicy, setPublishPolicy] = useState<PublishPolicy>(() =>
+    getPublishPolicy(workspace)
   );
   const [availableCanvases, setAvailableCanvases] = useState<string[]>([
     defaultCanvasForWorkspace(workspace),
@@ -62,6 +76,14 @@ export function EditStackDrawer({
     if (!trimmed || stack.includes(trimmed)) return;
     setStack([...stack, trimmed]);
     setNewTech('');
+  };
+
+  const handleAddDept = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newDept.trim();
+    if (!trimmed || departments.includes(trimmed)) return;
+    setDepartments([...departments, trimmed]);
+    setNewDept('');
   };
 
   const handleValidate = async () => {
@@ -148,22 +170,52 @@ export function EditStackDrawer({
               </select>
             </label>
 
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#E7E6E0] bg-white p-3">
-              <input
-                type="checkbox"
-                checked={enforceGate}
-                onChange={(e) => setEnforceGate(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-[#141414]"
-              />
-              <span className="text-xs leading-snug text-[#4A4A46]">
-                <strong className="block text-[#141414]">
-                  Enforce CanvasGate before routing
-                </strong>
-                Hold proposals in Pending Inbox when CanvasGate returns{' '}
-                <code className="rounded bg-[#F4F3EE] px-1">needs_input</code>, and apply
-                bundle updates only after facts are confirmed in Monitor.
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[#4A4A46]">
+                Automation &amp; Publishing Policy
               </span>
-            </label>
+              {(
+                [
+                  [
+                    'auto_draft',
+                    'Auto Draft (Review before feed)',
+                    'Creează automat Draft Bundle; Admin dă Post to Feed, Edit, Wait sau Remove.',
+                  ],
+                  [
+                    'auto_public',
+                    'Auto Public (Full Automation)',
+                    'Când AI detectează un bundle nou, îl publică automat direct pe feed-ul public.',
+                  ],
+                  [
+                    'gate_enforced',
+                    'CanvasGate Strict Enforcement',
+                    'Blochează mutațiile la needs_input până când Admin confirmă faptele în Monitor.',
+                  ],
+                ] as const
+              ).map(([value, title, desc]) => (
+                <label
+                  key={value}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 transition ${
+                    publishPolicy === value
+                      ? 'border-[#141414] bg-white'
+                      : 'border-[#E7E6E0] bg-white/70 hover:bg-white'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="publishPolicy"
+                    value={value}
+                    checked={publishPolicy === value}
+                    onChange={() => setPublishPolicy(value)}
+                    className="mt-0.5 h-4 w-4 accent-[#141414]"
+                  />
+                  <span className="text-xs leading-snug text-[#4A4A46]">
+                    <strong className="block text-[#141414]">{title}</strong>
+                    {desc}
+                  </span>
+                </label>
+              ))}
+            </div>
 
             {validation && (
               <div className="flex items-center gap-2 rounded-lg border border-[#C7E6D1] bg-[#EDF7F0] px-3 py-2 text-[11.5px] text-[#166534]">
@@ -177,6 +229,67 @@ export function EditStackDrawer({
             {validationError && (
               <p className="rounded-lg border border-[#F5C7C7] bg-[#FEF0F0] px-3 py-2 text-[11.5px] text-[#991B1B]">
                 {validationError}
+              </p>
+            )}
+          </section>
+
+          {/* Company Departments (Super Admin Only!) */}
+          <section>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A4A46]">
+                Company Departments
+              </h3>
+              <span className="rounded-md bg-[#F4F3EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#52524E]">
+                Super Admin only
+              </span>
+            </div>
+            {isSuperAdmin ? (
+              <>
+                <p className="mt-1 text-xs leading-relaxed text-[#62625E]">
+                  Doar Super Admin poate adăuga sau șterge departamente (Marketing, Producție,
+                  Financiar, HR etc.).
+                </p>
+                <form onSubmit={handleAddDept} className="mt-3 flex gap-2">
+                  <input
+                    type="text"
+                    value={newDept}
+                    onChange={(e) => setNewDept(e.target.value)}
+                    placeholder="ex. Legal, HR, Logistica..."
+                    className="flex-1 rounded-xl border border-[#DFDED7] bg-[#FAFAF7] px-3 py-2 text-sm text-[#141414] placeholder-[#8A8983] focus:border-[#141414] focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="flex items-center gap-1 rounded-xl bg-[#141414] px-3.5 py-2 text-sm font-medium text-white transition hover:bg-[#2A2A2A]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add
+                  </button>
+                </form>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {departments.map((dept) => (
+                    <span
+                      key={dept}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E1DA] bg-[#FAFAF7] px-3 py-1 text-xs font-medium text-[#141414]"
+                    >
+                      {dept}
+                      {departments.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${dept}`}
+                          onClick={() => setDepartments(departments.filter((d) => d !== dept))}
+                          className="text-[#8A8983] hover:text-red-700"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="mt-1.5 rounded-xl border border-[#EAEAE4] bg-[#FAFAF7] px-3 py-2.5 text-xs text-[#62625E]">
+                Departamentele ({departments.join(', ')}) pot fi modificate doar de{' '}
+                <strong className="text-[#141414]">Super Admin</strong>.
               </p>
             )}
           </section>
@@ -228,25 +341,49 @@ export function EditStackDrawer({
           </section>
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#EAEAE4] pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-[#E2E1DA] bg-white px-4 py-2 text-sm font-medium text-[#52524E] transition hover:bg-[#F6F5EF]"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={stack.length === 0}
-            onClick={() => {
-              onSaveProfile(stack, { canvasFile, enforceGate });
-              onClose();
-            }}
-            className="rounded-xl bg-[#141414] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#2A2A2A] disabled:opacity-50"
-          >
-            Save Profile
-          </button>
+        <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#EAEAE4] pt-4">
+          {isSuperAdmin ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClearWorkspaceMemory();
+                onClose();
+              }}
+              className="rounded-xl border border-[#F5C7C7] bg-[#FEF0F0] px-3 py-2 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FCE3E3]"
+            >
+              Clear Memory
+            </button>
+          ) : (
+            <span className="text-[11px] text-[#8A8983]">Dept Admin (read-only)</span>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-[#E2E1DA] bg-white px-4 py-2 text-sm font-medium text-[#52524E] transition hover:bg-[#F6F5EF]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={stack.length === 0}
+              onClick={() => {
+                onSaveProfile(
+                  stack,
+                  {
+                    canvasFile,
+                    enforceGate: publishPolicy === 'gate_enforced',
+                    publishPolicy,
+                  },
+                  departments
+                );
+                onClose();
+              }}
+              className="rounded-xl bg-[#141414] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#2A2A2A] disabled:opacity-50"
+            >
+              Save Profile
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -288,10 +425,11 @@ export function NewWorkspaceModal({ isOpen, onClose, onCreate }: NewWorkspaceMod
       tagline: tagline.trim() || 'Product Workspace',
       domain: domain.trim(),
       accentColor: 'emerald',
+      departments: ['Product & Tech', 'Marketing', 'Producție & Ops', 'Financiar', 'HR & Legal'],
       techStack: techStack.length > 0 ? techStack : ['React', 'Node.js', 'PostgreSQL'],
       canvasGate: {
         canvasFile,
-        enforceGate: true,
+        enforceGate: false,
       },
       ideas: [],
       bundles: [],

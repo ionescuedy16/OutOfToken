@@ -30,6 +30,7 @@ export interface RawIdea {
   id: string;
   text: string;
   author: string;
+  department?: string;
   createdAt: string;
   status: IdeaStatus;
   bundleId?: string;
@@ -73,21 +74,30 @@ export interface FeatureBundle {
   title: string;
   summary: string;
   publicDescription: string;
+  department?: string;
   feasibilityScore: number;
   effort: EffortSize;
   status: BundleStatus;
   isPublic: boolean;
   upvotes: number;
   hasUpvoted?: boolean;
+  userVote?: -1 | 0 | 1;
   sourceIdeaIds: string[];
   tags: string[];
   blueprint?: ImplementationBlueprint;
   updatedAt: string;
 }
 
+export type PublishPolicy = 'auto_draft' | 'auto_public' | 'gate_enforced';
+
+export type AdminRole =
+  | { kind: 'super_admin' }
+  | { kind: 'dept_admin'; department: string };
+
 export interface WorkspaceCanvasGateConfig {
   canvasFile: string;
   enforceGate: boolean;
+  publishPolicy?: PublishPolicy;
 }
 
 export interface Workspace {
@@ -96,6 +106,7 @@ export interface Workspace {
   tagline: string;
   domain: string;
   accentColor: string;
+  departments?: string[];
   techStack: string[];
   ideas: RawIdea[];
   bundles: FeatureBundle[];

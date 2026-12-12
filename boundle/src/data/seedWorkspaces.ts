@@ -1,5 +1,13 @@
 import type { Workspace } from '../types';
 
+export const DEFAULT_DEPARTMENTS = [
+  'Product & Tech',
+  'Marketing',
+  'Producție & Ops',
+  'Financiar',
+  'HR & Legal',
+];
+
 export function createCanvasGateWorkspace(): Workspace {
   return {
     id: 'ws-canvasgate',
@@ -7,10 +15,11 @@ export function createCanvasGateWorkspace(): Workspace {
     tagline: 'Obsidian Canvas workflow studio',
     domain: 'Local deterministic workflows with explicit context contracts, agent calls, and offline replay',
     accentColor: 'indigo',
+    departments: ['Product & Tech', 'Marketing', 'Producție & Ops', 'Financiar', 'Enterprise Sales'],
     techStack: ['Python 3.11', 'Obsidian Canvas', 'PyYAML', 'JSON Schema', 'JavaScript', 'C# Windows desktop'],
     canvasGate: {
       canvasFile: 'BundleForge Idea Filter.canvas',
-      enforceGate: true,
+      enforceGate: false,
     },
     ideas: [],
     bundles: [],
@@ -26,6 +35,7 @@ export function createSeedWorkspaces(): Workspace[] {
       tagline: 'Consumer Tech & AI App',
       domain: 'Mobile Spiritual & Guided Reflection App',
       accentColor: 'indigo',
+      departments: ['Product & Tech', 'Marketing', 'Producție & Content', 'Financiar', 'Community'],
       techStack: [
         'React Native (iOS/Android)',
         'Node.js / Genezio Serverless',
@@ -35,13 +45,14 @@ export function createSeedWorkspaces(): Workspace[] {
       ],
       canvasGate: {
         canvasFile: 'BibleChat Idea Filter.canvas',
-        enforceGate: true,
+        enforceGate: false,
       },
       ideas: [
         {
           id: 'bc-idea-1',
           text: 'Users drop off after day 3; we need a daily streak counter with gentle evening reminders.',
           author: 'Retention PM',
+          department: 'Product & Tech',
           createdAt: '2d ago',
           status: 'bundled',
           bundleId: 'bc-bundle-1',
@@ -54,6 +65,7 @@ export function createSeedWorkspaces(): Workspace[] {
           id: 'bc-idea-2',
           text: 'Allow users to save specific AI prayer/reflection responses into a personal journal.',
           author: 'Product Design',
+          department: 'Product & Tech',
           createdAt: '2d ago',
           status: 'bundled',
           bundleId: 'bc-bundle-1',
@@ -66,6 +78,7 @@ export function createSeedWorkspaces(): Workspace[] {
           id: 'bc-idea-3',
           text: 'Add a 2-minute morning audio breathing + verse reflection mode before starting the day.',
           author: 'Content Lead',
+          department: 'Producție & Content',
           createdAt: '1d ago',
           status: 'bundled',
           bundleId: 'bc-bundle-1',
@@ -78,6 +91,7 @@ export function createSeedWorkspaces(): Workspace[] {
           id: 'bc-idea-4',
           text: 'Partner with local church youth groups for shared reading plans.',
           author: 'Community Growth',
+          department: 'Marketing',
           createdAt: '14h ago',
           status: 'pending',
           feasibilityScore: 7.8,
@@ -89,6 +103,7 @@ export function createSeedWorkspaces(): Workspace[] {
           id: 'bc-idea-5',
           text: 'Change the app icon to neon green.',
           author: 'Anonymous',
+          department: 'Marketing',
           createdAt: '6h ago',
           status: 'rejected',
           feasibilityScore: 2.1,
@@ -101,6 +116,7 @@ export function createSeedWorkspaces(): Workspace[] {
         {
           id: 'bc-bundle-1',
           title: 'Daily Guided Habit & Reflection Loop',
+          department: 'Product & Tech',
           summary:
             'Unifies morning 2-minute audio verse reflections, one-tap AI prayer journaling, and a gentle evening streak reminder into a single cohesive Day-1 to Day-30 retention engine.',
           publicDescription:
@@ -237,6 +253,7 @@ CREATE INDEX idx_journal_user_created ON journal_entries(user_id, created_at DES
       tagline: 'Festival & Entertainment',
       domain: 'Large-Scale Music Festival & Fan Engagement Platform',
       accentColor: 'amber',
+      departments: ['Producție & Scenă', 'Marketing', 'Financiar & Ticketing', 'Product & Tech', 'VIP & Merch'],
       techStack: [
         'Next.js Web App',
         'Ticketing & RFID Wristband API',
@@ -246,13 +263,14 @@ CREATE INDEX idx_journal_user_created ON journal_entries(user_id, created_at DES
       ],
       canvasGate: {
         canvasFile: 'BeachPlease Idea Filter.canvas',
-        enforceGate: true,
+        enforceGate: false,
       },
       ideas: [
         {
           id: 'bp-idea-1',
           text: 'Let fans vote on which surprise track an artist should play next during the set.',
           author: 'Stage Director',
+          department: 'Producție & Scenă',
           createdAt: '3d ago',
           status: 'bundled',
           bundleId: 'bp-bundle-1',
@@ -265,6 +283,7 @@ CREATE INDEX idx_journal_user_created ON journal_entries(user_id, created_at DES
           id: 'bp-idea-2',
           text: 'Send instant push alerts when a secret guest is about to walk on the Mainstage.',
           author: 'VIP Experience',
+          department: 'Marketing',
           createdAt: '2d ago',
           status: 'bundled',
           bundleId: 'bp-bundle-1',
@@ -277,6 +296,7 @@ CREATE INDEX idx_journal_user_created ON journal_entries(user_id, created_at DES
           id: 'bp-idea-3',
           text: 'Unlock exclusive merch drops only for people physically checked in at the festival.',
           author: 'Merch & Commerce',
+          department: 'Financiar & Ticketing',
           createdAt: '9h ago',
           status: 'pending',
           feasibilityScore: 8.6,
@@ -289,6 +309,7 @@ CREATE INDEX idx_journal_user_created ON journal_entries(user_id, created_at DES
         {
           id: 'bp-bundle-1',
           title: 'Live Crowd Interactive Stage & Surprise Drop',
+          department: 'Producție & Scenă',
           summary:
             'Connects real-time Mainstage surprise guest push alerts with live crowd track-voting, verified via active RFID festival wristbands.',
           publicDescription:

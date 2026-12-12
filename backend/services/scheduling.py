@@ -9,6 +9,7 @@ from backend.models.simulation import ScheduleScore, ScheduledPerformance
 
 WEIGHTS = (4.0, 2.5, 2.0, 0.6, 0.2)
 SEARCH_LIMIT = 40_000
+SET_ATTENDANCE_FACTOR = 0.85
 
 
 class InfeasibleSchedule(Exception):
@@ -202,7 +203,7 @@ class Scheduler:
         self.scale = max(1.0, float(cohort.weight.sum()))
         self.artist_index = {artist: i for i, artist in enumerate(artists)}
         preference_weight = cohort.weight[:, None] * cohort.preference
-        audience = preference_weight * 0.55
+        audience = preference_weight * SET_ATTENDANCE_FACTOR
         self.expectations = audience.sum(axis=0)
         self.daily_fraction = cohort.daily @ cohort.weight / self.scale
         self.access = {}

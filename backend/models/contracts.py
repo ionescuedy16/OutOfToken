@@ -137,13 +137,6 @@ class HistoricalEvent(Contract):
     sources: list[DataSource] = Field(default_factory=list)
 
 
-class AudienceSegment(Contract):
-    id: str
-    label: str
-    demographics: dict[str, DataObservation]
-    artist_affinity: dict[str, DataObservation]
-
-
 class StageConfiguration(Contract):
     id: str = Field(min_length=1)
     name: str = Field(min_length=1, max_length=80)
@@ -210,37 +203,3 @@ class StageUpdate(Contract):
     capacity: int = Field(strict=True, ge=0)
     map_x: FiniteFloat = Field(ge=0, le=1)
     map_y: FiniteFloat = Field(ge=0, le=1)
-
-
-class LineupScenario(Contract):
-    id: str
-    festival_id: str
-    name: str
-    artist_ids: list[str]
-
-
-class TicketForecast(Contract):
-    scenario_id: str
-    forecast_for: AwareDatetime
-    projected_tickets_sold: DataObservation
-
-
-class PerformanceSlot(Contract):
-    id: str
-    stage_id: str
-    artist_id: str
-    starts_at: AwareDatetime
-    ends_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def check_window(self):
-        if self.ends_at <= self.starts_at:
-            raise ValueError("A performance must end after it starts")
-        return self
-
-
-class SimulationFrame(Contract):
-    scenario_id: str
-    timestamp: AwareDatetime
-    elapsed: DataObservation
-    stage_occupancy: dict[str, DataObservation]

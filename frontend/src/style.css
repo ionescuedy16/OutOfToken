@@ -102,19 +102,6 @@ fieldset:disabled {
   border-color: #7f2314;
 }
 
-.topbar button {
-  border-color: #5c5952;
-  color: #f4f1ea;
-  min-height: 32px;
-  padding: 4px 11px;
-  font-size: 12px;
-}
-.topbar button:hover:not(:disabled) {
-  background: #f4f1ea;
-  color: var(--ink);
-  border-color: #f4f1ea;
-}
-
 input:not([type="checkbox"], [type="range"]),
 select,
 textarea {
@@ -786,21 +773,6 @@ tr.row-active {
 /* Chart Helpers */
 .chart-box {
   padding-top: 8px;
-}
-.chart-legend {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 5px;
-  vertical-align: -1px;
 }
 .warn-text {
   color: #9e2d1c;

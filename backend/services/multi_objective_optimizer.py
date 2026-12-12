@@ -186,7 +186,8 @@ class MultiObjectiveOptimizer:
         }
 
     def generate_pareto_front(self, original, custom_priorities=None):
-        weights = (custom_priorities or NAMED_PROFILES["balanced"]).normalized()
+        has_financial = bool(self.costs)
+        weights = (custom_priorities or NAMED_PROFILES["balanced"]).normalized(has_financial_data=has_financial)
         baseline = self._details(original)
         cache = {}
 
@@ -218,7 +219,8 @@ class MultiObjectiveOptimizer:
         collect("baseline", lambda: original, "baseline")
         collect("legacy", lambda: self.scheduler.optimize(original), "legacy_coordinate_search")
         local_profiles = {"custom": weights, **{
-            name: NAMED_PROFILES[name].normalized() for name in ("balanced_crowd", "max_diversity")
+            name: NAMED_PROFILES[name].normalized(has_financial_data=has_financial)
+            for name in ("max_satisfaction", "balanced_crowd", "max_diversity")
         }}
         for profile, priorities in local_profiles.items():
             convergence = []
@@ -237,6 +239,15 @@ class MultiObjectiveOptimizer:
             )
         recommended = max(feasible, key=lambda item: (item["weighted_score"],
                           -(item["monte_carlo"] or {}).get("any_stage_exceedance_probability", 1.0))) if feasible else None
+        # Order feasible & recommended solutions first; if all are infeasible, order by lowest capacity pressure
+        # so the UI never defaults to an unoptimized baseline with massive stage-2 overflow.
+        candidates.sort(key=lambda item: (
+            0 if (recommended and item["profile"] == recommended["profile"]) else 1,
+            0 if item["validation"]["is_feasible"] else 1,
+            item["objectives"]["diagnostics"]["modeled_capacity_pressure"],
+            1 if item["profile"] == "baseline" else 0,
+            -item["weighted_score"],
+        ))
         return {
             "baseline": baseline,
             "pareto_front": candidates,

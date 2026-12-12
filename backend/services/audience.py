@@ -3,9 +3,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from backend.services.forecast_evidence import AGE_BANDS
+
 MUSIC = ("electronic", "urban", "guitar", "mixed")
 GEOGRAPHIES = ("local", "regional", "travel")
-AGE_GROUPS = ("under18", "18-24", "25-34", "35-44", "45+")
+AGE_GROUPS = AGE_BANDS
 
 # These rows are assumptions for a synthetic market.
 MUSIC_WEIGHTS = np.array([0.32, 0.27, 0.23, 0.18])

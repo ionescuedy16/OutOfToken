@@ -227,5 +227,66 @@ class OptimizationApiTests(unittest.TestCase):
             self.assertGreaterEqual(len(itin_res.json()["itinerary"]), 1)
 
 
+class LocalAIWebFirecrawlTests(unittest.TestCase):
+    def test_uses_firecrawl_v2_search_and_scrape_when_configured(self):
+        from backend.providers.local_web_agent import LocalAIWebResearcher
+
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append((request.url.path, json.loads(request.content.decode())))
+            if request.url.path == "/v2/search":
+                return httpx.Response(200, json={
+                    "success": True,
+                    "data": [{
+                        "url": "https://example.org/beach-please-2025",
+                        "title": "Beach Please 2025 Attendance",
+                        "description": "Travis Scott drew 120,000 fans in Costinesti Romania.",
+                    }],
+                })
+            if request.url.path == "/v2/scrape":
+                return httpx.Response(200, json={
+                    "success": True,
+                    "data": {
+                        "markdown": "Early 2022 history.\n\nIn 2025 Beach Please drew 120,000 fans in Romania.",
+                        "metadata": {"title": "Beach Please 2025"},
+                    },
+                })
+            return httpx.Response(404)
+
+        from unittest.mock import patch
+
+        fc = FirecrawlClient(api_key="fc-test-key", http_client=httpx.Client(transport=httpx.MockTransport(handler)), min_interval=0)
+        agent = LocalAIWebResearcher(
+            http=None, store=None, api_key="sk-test", model="test-model",
+            base_url="http://127.0.0.1:8888/v1", firecrawl=fc,
+        )
+        hits = agent.web_search("Travis Scott Romania", country="RO", refresh=True)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["via"], "firecrawl_v2")
+        self.assertEqual(calls[0][0], "/v2/search")
+        self.assertEqual(calls[0][1]["country"], "RO")
+
+        with patch("backend.providers.local_web_agent._is_public_host", return_value=True):
+            text = agent.read_webpage("https://example.org/beach-please-2025")
+        self.assertIn("120,000 fans", text)
+        self.assertEqual(calls[1][0], "/v2/scrape")
+
+    def test_invalid_json_from_local_llm_raises_provider_error(self):
+        from backend.providers.http import ProviderError
+        from backend.providers.local_web_agent import LocalAIWebResearcher
+
+        class BadHttp:
+            def fetch(self, *args, **kwargs):
+                return b"not-valid-json"
+
+        agent = LocalAIWebResearcher(
+            http=BadHttp(), store=None, api_key="sk-test", model="test-model",
+            base_url="http://127.0.0.1:8888/v1", firecrawl=FirecrawlClient(api_key=""),
+        )
+        with self.assertRaises(ProviderError):
+            agent._call_responses("sys", "hello")
+
+
 if __name__ == "__main__":
     unittest.main()

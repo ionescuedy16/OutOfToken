@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { request, send } from "./api";
 import type { ForecastArtist } from "./forecastContracts";
 import type { FormEvent } from "react";
 import type {
@@ -14,15 +15,6 @@ import type {
 
 const action = "primary";
 const input = "mt-1 w-full";
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
-  const data = await response.json().catch(() => null);
-  if (!response.ok || data === null) {
-    throw new Error(typeof data?.detail === "string" ? data.detail : `Request failed (HTTP ${response.status}).`);
-  }
-  return data as T;
-}
 
 function sourceLink(item: DataObservation) {
   return item.source.url ? (
@@ -183,58 +175,52 @@ function Profile({
   const lastfmScrobbles = findMetric(profile, ["lastfm_scrobbles", "lastfm_playcount"]);
   const lbListeners = findMetric(profile, ["listenbrainz_platform_listeners"]);
 
-  // Geographic breakdown (top countries and top cities)
-  const targetCountry = (profile.target_country ?? "").toUpperCase();
+  // Geographic breakdown — strictly filtered to the selected festival country (e.g. RO) only
+  const targetCountry = (profile.target_country ?? "RO").toUpperCase();
   const countryRows = available
     .filter(([key, item]) => metricNameOf(key, item) === "local_listener_reach" || key.startsWith("soundcharts_local_"))
     .map(([key, item]) => {
       const scope = "geographic_scope" in item ? item.geographic_scope : "";
-      const code = scope.split(":").pop() || key.replace("soundcharts_local_", "");
+      const code = scope.split(":").pop()?.toUpperCase() || key.replace("soundcharts_local_", "").toUpperCase();
       const shareEntry = profile.metrics[`soundcharts_geo_${code}`];
       const share = shareEntry && shareEntry.value !== null ? shareEntry.value : null;
       return { code, listeners: item.value as number, share, platform: item.source.platform };
-    })
-    .sort((a, b) => (a.code === targetCountry ? -1 : b.code === targetCountry ? 1 : b.listeners - a.listeners));
+    });
   const targetCountryRow = countryRows.find((r) => r.code === targetCountry) ?? null;
-  const lowestCountryRow = countryRows.length > 0 ? countryRows[countryRows.length - 1] : null;
-  const topCountryRows = countryRows.slice(0, 10);
 
-  const allCityRows = available
+  const targetCityRows = available
     .filter(([key, item]) => metricNameOf(key, item) === "city_listener_reach" || key.startsWith("soundcharts_city_") || key.startsWith("chartmetric_city_"))
     .map(([, item]) => {
       const scope = "geographic_scope" in item ? item.geographic_scope : "";
       const parts = scope.split(":");
       const code = parts.length >= 3 ? parts[1].toUpperCase() : "";
-      const city = parts.length >= 3 ? `${parts[2]}, ${parts[1]}` : scope;
+      const city = parts.length >= 3 ? parts[2] : scope;
       return { city, code, listeners: item.value as number, platform: item.source.platform };
     })
-    .sort((a, b) => {
-      const aTarget = a.code === targetCountry ? 0 : 1;
-      const bTarget = b.code === targetCountry ? 0 : 1;
-      if (aTarget !== bTarget) return aTarget - bTarget;
-      return b.listeners - a.listeners;
-    });
-  const targetCityRows = allCityRows.filter((r) => r.code === targetCountry);
-  const cityRows = allCityRows.slice(0, 10);
+    .filter((r) => r.code === targetCountry)
+    .sort((a, b) => b.listeners - a.listeners);
 
-  // YouTube geographic breakdown (strictly separated from Spotify monthly listeners)
-  const ytCountryRows = available
+  const ytTargetCountryRow = available
     .filter(([key, item]) => metricNameOf(key, item) === "youtube_country_views" || key.startsWith("soundcharts_youtube_local_"))
     .map(([key, item]) => {
       const scope = "geographic_scope" in item ? item.geographic_scope : "";
-      const code = scope.split(":").pop() || key.replace("soundcharts_youtube_local_", "");
+      const code = scope.split(":").pop()?.toUpperCase() || key.replace("soundcharts_youtube_local_", "").toUpperCase();
       const shareEntry = profile.metrics[`soundcharts_youtube_geo_${code}`];
       const share = shareEntry && shareEntry.value !== null ? shareEntry.value : null;
       return { code, views: item.value as number, share };
     })
-    .sort((a, b) => (a.code === targetCountry ? -1 : b.code === targetCountry ? 1 : b.views - a.views));
-  const ytTargetCountryRow = ytCountryRows.find((r) => r.code === targetCountry) ?? null;
-  const topYtCountryRows = ytCountryRows.slice(0, 10);
+    .find((r) => r.code === targetCountry) ?? null;
+
+  const localAppearances = profile.appearances.filter((ev) => (ev.country || "").toUpperCase() === targetCountry);
 
   // Audience demographics (age & gender, strictly labeled by source platform)
   const ageRows = available.filter(([key, item]) => metricNameOf(key, item) === "age_demographic_share");
   const genderRows = available.filter(([key, item]) => metricNameOf(key, item) === "gender_demographic_share");
-  const attendanceRows = available.filter(([key, item]) => metricNameOf(key, item) === "concert_attendance");
+  const attendanceRows = available.filter(([key, item]) => {
+    if (metricNameOf(key, item) !== "concert_attendance") return false;
+    const scope = "geographic_scope" in item ? item.geographic_scope.toUpperCase() : "";
+    return scope.includes(`:${targetCountry}:`) || scope.endsWith(`:${targetCountry}`);
+  });
   const webNotes = claims.filter(({ category }) => category === "popularity_trend");
 
   const missingList = result.missing_fields ?? [];
@@ -345,144 +331,57 @@ function Profile({
         <ListenerTrendChart points={history} />
       </section>
 
-      {/* 3. GEOGRAPHIC AUDIENCE */}
+      {/* 3. GEOGRAPHIC AUDIENCE — TARGET FESTIVAL COUNTRY ONLY */}
       <section aria-label="Geographic audience">
         <h4 style={{ margin: "0 0 8px", fontSize: "14px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-          Geographic Audience {targetCountry ? `(Target Market: ${targetCountry})` : ""}
+          Festival Market Data ({targetCountry} Only)
         </h4>
-        {targetCountry && (countryRows.length > 0 || cityRows.length > 0 || ytCountryRows.length > 0) && (
-          <div
-            style={{
-              border: `1px solid ${(targetCountryRow || ytTargetCountryRow) ? "var(--accent, #1e4d43)" : "var(--rule, #d8d2c7)"}`,
-              background: (targetCountryRow || ytTargetCountryRow) ? "#eef5f2" : "#f7f4ec",
-              padding: "10px 12px",
-              marginBottom: "12px",
-              fontSize: "13px",
-              display: "grid",
-              gap: "4px",
-            }}
-          >
-            {targetCountryRow ? (
-              <div>
-                <strong>{targetCountry} (Spotify):</strong>{" "}
-                {Math.round(targetCountryRow.listeners).toLocaleString()} monthly listeners
-                {targetCountryRow.share !== null ? ` (${targetCountryRow.share.toFixed(2)}% global share)` : ""}
-                {targetCityRows.length > 0
-                  ? ` · Top cities: ${targetCityRows.slice(0, 3).map((c) => `${c.city} (${Math.round(c.listeners).toLocaleString()})`).join(", ")}`
-                  : ""}
-              </div>
+        <div style={{ display: "grid", gap: "10px", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+          <div style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "10px 12px", background: "#ffffff" }}>
+            <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--muted, #5e5b53)" }}>
+              Spotify Monthly Listeners ({targetCountry})
+            </div>
+            <div style={{ fontSize: "17px", fontWeight: 700, marginTop: "4px", fontVariantNumeric: "tabular-nums" }}>
+              {targetCountryRow ? `${Math.round(targetCountryRow.listeners).toLocaleString()} listeners` : "Unavailable"}
+            </div>
+            <div style={{ fontSize: "12px", color: "var(--muted, #5e5b53)", marginTop: "4px" }}>
+              {targetCountryRow
+                ? `${targetCountryRow.share !== null ? `${targetCountryRow.share.toFixed(2)}% global share · ` : ""}${targetCountryRow.platform}`
+                : `${targetCountry} is not in Soundcharts top-20 Spotify countries for this artist.`}
+            </div>
+          </div>
+
+          <div style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "10px 12px", background: "#ffffff" }}>
+            <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--muted, #5e5b53)" }}>
+              YouTube Views ({targetCountry})
+            </div>
+            <div style={{ fontSize: "17px", fontWeight: 700, marginTop: "4px", fontVariantNumeric: "tabular-nums" }}>
+              {ytTargetCountryRow ? `${Math.round(ytTargetCountryRow.views).toLocaleString()} views` : "Unavailable"}
+            </div>
+            <div style={{ fontSize: "12px", color: "var(--muted, #5e5b53)", marginTop: "4px" }}>
+              {ytTargetCountryRow
+                ? `${ytTargetCountryRow.share !== null ? `${ytTargetCountryRow.share.toFixed(2)}% snapshot share · ` : ""}Soundcharts YouTube`
+                : `No ${targetCountry} YouTube view breakdown reported.`}
+            </div>
+          </div>
+
+          <div style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "10px 12px", background: "#ffffff" }}>
+            <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--muted, #5e5b53)" }}>
+              Cities in {targetCountry}
+            </div>
+            {targetCityRows.length > 0 ? (
+              <ul style={{ margin: "4px 0 0", paddingLeft: "16px", fontSize: "13px" }}>
+                {targetCityRows.map((c) => (
+                  <li key={c.city}>{c.city}: <strong>{Math.round(c.listeners).toLocaleString()}</strong></li>
+                ))}
+              </ul>
             ) : (
-              <div>
-                <strong>{targetCountry} (Spotify):</strong> not in this artist&apos;s top {countryRows.length} Spotify countries
-                {lowestCountryRow
-                  ? ` (lowest reported: ${lowestCountryRow.code} at ${Math.round(lowestCountryRow.listeners).toLocaleString()} listeners)`
-                  : ""}
-                {" "}or top cities.
-              </div>
-            )}
-            {ytTargetCountryRow && (
-              <div>
-                <strong>{targetCountry} (YouTube):</strong>{" "}
-                {Math.round(ytTargetCountryRow.views).toLocaleString()} views
-                {ytTargetCountryRow.share !== null ? ` (${ytTargetCountryRow.share.toFixed(2)}% of reported snapshot)` : ""}
+              <div style={{ fontSize: "12px", color: "var(--muted, #5e5b53)", marginTop: "6px" }}>
+                No {targetCountry} city breakdown reported.
               </div>
             )}
           </div>
-        )}
-        {topCountryRows.length > 0 || cityRows.length > 0 ? (
-          <div style={{ display: "grid", gap: "14px", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
-            {topCountryRows.length > 0 && (
-              <div style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "12px", background: "#ffffff" }}>
-                <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "8px" }}>Top Countries (Spotify Listeners)</div>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
-                  <thead>
-                    <tr style={{ borderBottom: "1px solid var(--rule, #d8d2c7)", textAlign: "left" }}>
-                      <th style={{ padding: "4px 0" }}>Country</th>
-                      <th style={{ padding: "4px 0", textAlign: "right" }}>Listeners</th>
-                      <th style={{ padding: "4px 0", textAlign: "right" }}>Share</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {topCountryRows.map((row) => (
-                      <tr key={row.code} style={{ borderBottom: "1px solid #f0ece3" }}>
-                        <td style={{ padding: "4px 0", fontWeight: row.code === targetCountry ? 700 : 400 }}>
-                          {row.code}{row.code === targetCountry ? " (Target)" : ""}
-                        </td>
-                        <td style={{ padding: "4px 0", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                          {Math.round(row.listeners).toLocaleString()}
-                        </td>
-                        <td style={{ padding: "4px 0", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                          {row.share !== null ? `${row.share.toFixed(2)}%` : "Unavailable"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {cityRows.length > 0 && (
-              <div style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "12px", background: "#ffffff" }}>
-                <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "8px" }}>Top Cities (Spotify Listeners)</div>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
-                  <thead>
-                    <tr style={{ borderBottom: "1px solid var(--rule, #d8d2c7)", textAlign: "left" }}>
-                      <th style={{ padding: "4px 0" }}>City</th>
-                      <th style={{ padding: "4px 0", textAlign: "right" }}>Listeners</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {cityRows.map((row) => (
-                      <tr key={row.city} style={{ borderBottom: "1px solid #f0ece3" }}>
-                        <td style={{ padding: "4px 0", fontWeight: row.code === targetCountry ? 700 : 400 }}>
-                          {row.city}{row.code === targetCountry ? " (Target)" : ""}
-                        </td>
-                        <td style={{ padding: "4px 0", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                          {Math.round(row.listeners).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {topYtCountryRows.length > 0 && (
-              <div style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "12px", background: "#ffffff" }}>
-                <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "8px" }}>Top Countries (YouTube Views)</div>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
-                  <thead>
-                    <tr style={{ borderBottom: "1px solid var(--rule, #d8d2c7)", textAlign: "left" }}>
-                      <th style={{ padding: "4px 0" }}>Country</th>
-                      <th style={{ padding: "4px 0", textAlign: "right" }}>Views</th>
-                      <th style={{ padding: "4px 0", textAlign: "right" }}>Share</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {topYtCountryRows.map((row) => (
-                      <tr key={row.code} style={{ borderBottom: "1px solid #f0ece3" }}>
-                        <td style={{ padding: "4px 0", fontWeight: row.code === targetCountry ? 700 : 400 }}>
-                          {row.code}{row.code === targetCountry ? " (Target)" : ""}
-                        </td>
-                        <td style={{ padding: "4px 0", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                          {Math.round(row.views).toLocaleString()}
-                        </td>
-                        <td style={{ padding: "4px 0", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                          {row.share !== null ? `${row.share.toFixed(2)}%` : "Unavailable"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        ) : (
-          <p className="muted text-sm">
-            Geographic listener distribution is unavailable. Connect Soundcharts or Chartmetric to retrieve country and city listener breakdowns.
-          </p>
-        )}
-        <p className="muted" style={{ fontSize: "11px", marginTop: "6px" }}>
-          Coverage note: Commercial streaming providers report top markets only. An absent country or city is unknown, not zero.
-        </p>
+        </div>
       </section>
 
       {/* 4. SOCIAL & SCROBBLE METRICS */}
@@ -578,13 +477,13 @@ function Profile({
           </details>
         )}
 
-        {profile.appearances.length > 0 && (
-          <details style={{ marginTop: "10px" }}>
+        {localAppearances.length > 0 && (
+          <details style={{ marginTop: "10px" }} open>
             <summary style={{ cursor: "pointer", fontSize: "13px", fontWeight: 600 }}>
-              Festival & Live Appearances ({profile.appearances.length})
+              Festival & Live Appearances in {targetCountry} ({localAppearances.length})
             </summary>
             <ul style={{ marginTop: "6px", paddingLeft: "20px", fontSize: "13px" }}>
-              {profile.appearances.map((event) => (
+              {localAppearances.map((event) => (
                 <li key={`${event.source.url}-${event.name}-${event.event_date}`}>
                   {event.name} · {event.event_date ?? "Date unavailable"} · {event.venue ?? event.country} · {event.status}
                 </li>
@@ -694,7 +593,7 @@ function loadSavedSelection(): { artistId: string; country: string } | null {
 }
 
 export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist: ForecastArtist) => void }) {
-  const savedSel = loadSavedSelection();
+  const [savedSel] = useState(() => loadSavedSelection());
   const [providerStatus, setProviderStatus] = useState<ProviderStatusResponse | null>(null);
   const [savedArtists, setSavedArtists] = useState<SavedArtistItem[]>([]);
   const [results, setResults] = useState<ArtistSearch | null>(null);
@@ -748,7 +647,8 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
     }
   }
 
-  async function research(id: string, refresh = false) {
+  async function research(id: string, refresh = false, countryOverride?: string) {
+    const targetCountry = (countryOverride ?? country).toUpperCase();
     setBusy(refresh ? "Refreshing artist intelligence..." : "Collecting multi-provider artist intelligence...");
     setError("");
     if (!refresh) {
@@ -756,16 +656,15 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
       setHistory([]);
     }
     try {
-      const res = await request<ResearchResult>(`/api/artists/${refresh ? "refresh" : "research"}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ artist_id: id, country }),
+      const res = await send<ResearchResult>(`/api/artists/${refresh ? "refresh" : "research"}`, {
+        artist_id: id,
+        country: targetCountry,
       });
       setProfile(res);
       try {
         window.localStorage.setItem(
           ARTIST_STORAGE_KEY,
-          JSON.stringify({ artistId: res.profile.id, country }),
+          JSON.stringify({ artistId: res.profile.id, country: targetCountry }),
         );
       } catch {
         // ignore storage errors
@@ -842,7 +741,15 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
           </label>
           <label className="w-28 text-sm font-medium">
             Festival country
-            <input name="country" className={input} required pattern="[A-Za-z]{2}" maxLength={2} defaultValue={country} />
+            <input
+              name="country"
+              className={input}
+              required
+              pattern="[A-Za-z]{2}"
+              maxLength={2}
+              value={country}
+              onChange={(e) => setCountry(e.target.value.toUpperCase())}
+            />
           </label>
           <button type="submit" className={action}>Search artists</button>
         </fieldset>
@@ -857,8 +764,9 @@ export function ArtistResearch({ onForecastArtist }: { onForecastArtist: (artist
               type="button"
               disabled={!!busy}
               onClick={() => {
-                setCountry(item.target_country || country);
-                research(item.id, false);
+                const nextCountry = item.target_country || country;
+                setCountry(nextCountry);
+                void research(item.id, false, nextCountry);
               }}
               style={{
                 border: profile?.profile.id === item.id ? "1.5px solid var(--accent, #1e4d43)" : "1px solid var(--rule, #d8d2c7)",

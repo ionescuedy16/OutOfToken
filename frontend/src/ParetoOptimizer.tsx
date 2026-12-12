@@ -382,13 +382,14 @@ function downloadSchedule(lineup: string, candidate: ParetoSolution) {
 }
 
 export function ParetoOptimizer({ input, festival }: { input: ForecastInput; festival: FestivalConfiguration }) {
-  const STORAGE_KEY = "crowdos.paretoOptimizer.v1";
-  const persisted = useMemo(() => {
+  const ARTISTS_KEY = "crowdos.selectedLineupArtists.v1";
+
+  // Clear legacy full-optimizer cache; persist ONLY the selected artist lineup across refreshes
+  useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
+      window.localStorage.removeItem("crowdos.paretoOptimizer.v1");
     } catch {
-      return null;
+      // ignore storage errors
     }
   }, []);
 
@@ -397,71 +398,58 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
   const [searchBusy, setSearchBusy] = useState(false);
   const [addingId, setAddingId] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<ArtistCandidate[]>([]);
-  const [selectedArtists, setSelectedArtists] = useState<SelectedRealArtist[]>(
-    Array.isArray(persisted?.selectedArtists) ? persisted.selectedArtists : [],
-  );
+  const [selectedArtists, setSelectedArtists] = useState<SelectedRealArtist[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(ARTISTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ARTISTS_KEY, JSON.stringify(selectedArtists));
+    } catch {
+      // ignore storage errors
+    }
+  }, [selectedArtists]);
 
   // Festival dates & operating hours
-  const [startsOn, setStartsOn] = useState<string>(typeof persisted?.startsOn === "string" ? persisted.startsOn : input.market.starts_on);
-  const [endsOn, setEndsOn] = useState<string>(typeof persisted?.endsOn === "string" ? persisted.endsOn : input.market.ends_on);
-  const [openTime, setOpenTime] = useState<string>(typeof persisted?.openTime === "string" ? persisted.openTime : "15:00");
-  const [closeTime, setCloseTime] = useState<string>(typeof persisted?.closeTime === "string" ? persisted.closeTime : "22:00");
-  const [setMinutes, setSetMinutes] = useState<number>(typeof persisted?.setMinutes === "number" ? persisted.setMinutes : 50);
+  const [startsOn, setStartsOn] = useState<string>(input.market.starts_on);
+  const [endsOn, setEndsOn] = useState<string>(input.market.ends_on);
+  useEffect(() => {
+    setStartsOn(input.market.starts_on);
+    setEndsOn(input.market.ends_on);
+  }, [input.market.starts_on, input.market.ends_on]);
+  const [openTime, setOpenTime] = useState<string>("15:00");
+  const [closeTime, setCloseTime] = useState<string>("22:00");
+  const [setMinutes, setSetMinutes] = useState<number>(50);
 
   // Priorities & goal
-  const [lineupName, setLineupName] = useState<string>(typeof persisted?.lineupName === "string" ? persisted.lineupName : "Festival lineup");
-  const [userGoal, setUserGoal] = useState<string>(typeof persisted?.userGoal === "string" ? persisted.userGoal : "");
+  const [lineupName, setLineupName] = useState<string>("Festival lineup");
+  const [userGoal, setUserGoal] = useState<string>("");
   const [weights, setWeights] = useState<{
     audience_satisfaction: number;
     audience_distribution: number;
     artist_exposure: number;
     genre_diversity: number;
-  }>(
-    persisted?.weights && typeof persisted.weights === "object"
-      ? persisted.weights
-      : {
-          audience_satisfaction: 0.30,
-          audience_distribution: 0.25,
-          artist_exposure: 0.15,
-          genre_diversity: 0.15,
-        },
-  );
+  }>({
+    audience_satisfaction: 0.30,
+    audience_distribution: 0.25,
+    artist_exposure: 0.15,
+    genre_diversity: 0.15,
+  });
 
-  // Optimizer state
+  // Optimizer state (always fresh, never persisted across sessions)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<{ data: ParetoResponse; venue: string } | null>(
-    persisted?.result && typeof persisted.result === "object" ? persisted.result : null,
-  );
-  const [selectedProfile, setSelectedProfile] = useState<number>(
-    typeof persisted?.selectedProfile === "number" ? persisted.selectedProfile : 0,
-  );
+  const [result, setResult] = useState<{ data: ParetoResponse; venue: string } | null>(null);
+  const [selectedProfile, setSelectedProfile] = useState<number>(0);
   const [scheduleMode, setScheduleMode] = useState<"optimized" | "baseline">("optimized");
   const [activeDay, setActiveDay] = useState(1);
   const [pickedPerfId, setPickedPerfId] = useState<string | null>(null);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          selectedArtists,
-          startsOn,
-          endsOn,
-          openTime,
-          closeTime,
-          setMinutes,
-          lineupName,
-          userGoal,
-          weights,
-          result,
-          selectedProfile,
-        }),
-      );
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [selectedArtists, startsOn, endsOn, openTime, closeTime, setMinutes, lineupName, userGoal, weights, result, selectedProfile]);
 
   // Attendee itinerary solver
   const [attendee, setAttendee] = useState<AttendeeResult | null>(null);
@@ -601,6 +589,11 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
       sol.schedule.forEach((s) => {
         artistWeights[s.artist_id] = 1;
       });
+      const genresByArtist = new Map<string, string[]>();
+      selectedArtists.forEach((a) => genresByArtist.set(a.id, a.genres ?? []));
+      sol.explanations.forEach((e) => {
+        if (e.genres?.length) genresByArtist.set(e.artist_id, e.genres);
+      });
       const res = await send<AttendeeResult>("/api/optimization/attendee-itinerary", {
         shows: sol.schedule.map((s) => ({
           performance_id: s.performance_id,
@@ -610,7 +603,7 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
           day: s.day,
           start_minute: s.start_minute,
           end_minute: s.end_minute,
-          genres: [],
+          genres: genresByArtist.get(s.artist_id) ?? [],
         })),
         artist_weights: artistWeights,
         min_break_minutes: 15,
@@ -624,7 +617,41 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
     }
   }
 
-  const activeSol = data?.pareto.pareto_front[selectedProfile] ?? null;
+  const totalWeight = weights.audience_satisfaction + weights.audience_distribution + weights.artist_exposure + weights.genre_diversity;
+  const liveScore = (obj: Objectives): number => {
+    const entries: [number | null, number][] = [
+      [obj.audience_satisfaction, weights.audience_satisfaction],
+      [obj.audience_distribution, weights.audience_distribution],
+      [obj.artist_exposure, weights.artist_exposure],
+      [obj.genre_diversity, weights.genre_diversity],
+    ];
+    let num = 0;
+    let den = 0;
+    for (const [val, w] of entries) {
+      if (val != null && w > 0) {
+        num += val * w;
+        den += w;
+      }
+    }
+    return den > 0 ? num / den : 0;
+  };
+  const liveRecommendedProfile = (() => {
+    if (!data?.pareto.pareto_front.length) return null;
+    const feasible = data.pareto.pareto_front.filter((s) => s.validation.is_feasible);
+    if (!feasible.length) return null;
+    return feasible.reduce((best, cur) => (liveScore(cur.objectives) > liveScore(best.objectives) ? cur : best), feasible[0]).profile;
+  })();
+
+  const activeSol = (() => {
+    if (!data?.pareto.pareto_front.length) return null;
+    const picked = data.pareto.pareto_front[selectedProfile] ?? data.pareto.pareto_front[0];
+    // Never leave the user on an infeasible baseline when a feasible recommended profile exists
+    if (picked.profile === "baseline" && !picked.validation.is_feasible && data.pareto.recommended_profile) {
+      const rec = data.pareto.pareto_front.find((item) => item.profile === data.pareto.recommended_profile);
+      if (rec) return rec;
+    }
+    return picked;
+  })();
   const activeSchedule =
     scheduleMode === "baseline"
       ? (data?.pareto.baseline.schedule ?? [])
@@ -666,7 +693,7 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
           <button
             className="primary"
             disabled={busy || addingId !== null || selectedArtists.length === 0 || !scheduleValid
-              || !hasStageCapacity || !hasTicketInventory || !setFitsFestivalHours}
+              || !hasStageCapacity || !hasTicketInventory || !setFitsFestivalHours || totalWeight <= 0}
             onClick={() => void runPareto()}
           >
             {busy
@@ -757,11 +784,19 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
         {/* Step 2: Festival Days & Hours */}
         {(() => {
           const maxStageCap = Math.max(0, ...festival.stages.map((s) => s.capacity.value ?? 0));
+          const totalStageCap = festival.stages.reduce((sum, s) => sum + (s.capacity.value ?? 0), 0);
           const inv = festival.ticket_inventory.value ?? 0;
+          if (totalStageCap > 0 && inv > totalStageCap * 1.15) {
+            return (
+              <p className="notice" role="alert" style={{ borderColor: "#c23b26", color: "#9b2c1d" }}>
+                <strong>Venue oversold:</strong> Maximum ticket inventory ({inv.toLocaleString()}) exceeds your combined stage capacity ({totalStageCap.toLocaleString()}). No schedule can pass capacity validation until you lower ticket inventory (e.g. to {maxStageCap.toLocaleString()}) or add/expand stages in <a href="#sources">Data Sources</a>.
+              </p>
+            );
+          }
           if (maxStageCap > 0 && inv > 0 && inv < maxStageCap) {
             return (
               <p className="notice" role="status">
-                <strong>Ticket inventory cap:</strong> Maximum ticket inventory is set to {inv.toLocaleString()}, which is smaller than your largest stage ({maxStageCap.toLocaleString()}). Modeled crowd demand cannot exceed {Math.round(inv * 0.85).toLocaleString()} total attendees. Update <strong>Festival ticket capacity</strong> in <a href="#sources">Data Sources</a> to model a larger festival (e.g. 250,000 to 600,000).
+                <strong>Ticket inventory cap:</strong> Maximum ticket inventory is set to {inv.toLocaleString()}, which is smaller than your largest stage ({maxStageCap.toLocaleString()}). Modeled crowd demand cannot exceed {Math.round(inv * 0.85).toLocaleString()} total attendees. Update <strong>Festival ticket capacity</strong> in <a href="#sources">Data Sources</a> to model a larger festival.
               </p>
             );
           }
@@ -823,20 +858,51 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
               />
             </label>
             <div className="fields">
-              {(Object.keys(weights) as (keyof typeof weights)[]).map((k) => (
-                <label key={k}>
-                  {profileLabel(k)} ({Math.round(weights[k] * 100)}%)
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={weights[k]}
-                    onChange={(e) => setWeights({ ...weights, [k]: Number(e.target.value) })}
-                  />
-                </label>
-              ))}
+              {(Object.keys(weights) as (keyof typeof weights)[]).map((k) => {
+                const share = totalWeight > 0 ? Math.round((weights[k] / totalWeight) * 100) : 25;
+                return (
+                  <label key={k}>
+                    {profileLabel(k)} ({share}% share)
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={weights[k]}
+                      onChange={(e) => {
+                        const next = { ...weights, [k]: Number(e.target.value) };
+                        setWeights(next);
+                        if (data?.pareto.pareto_front.length) {
+                          const feasible = data.pareto.pareto_front
+                            .map((s, idx) => ({ s, idx }))
+                            .filter(({ s }) => s.validation.is_feasible);
+                          if (feasible.length) {
+                            const scoreOf = (obj: Objectives) => {
+                              const pairs: [number | null, number][] = [
+                                [obj.audience_satisfaction, next.audience_satisfaction],
+                                [obj.audience_distribution, next.audience_distribution],
+                                [obj.artist_exposure, next.artist_exposure],
+                                [obj.genre_diversity, next.genre_diversity],
+                              ];
+                              const den = pairs.reduce((acc, [v, w]) => acc + (v != null ? w : 0), 0);
+                              const num = pairs.reduce((acc, [v, w]) => acc + (v != null ? v * w : 0), 0);
+                              return den > 0 ? num / den : 0;
+                            };
+                            const best = feasible.reduce((a, b) => (scoreOf(b.s.objectives) > scoreOf(a.s.objectives) ? b : a), feasible[0]);
+                            setSelectedProfile(best.idx);
+                          }
+                        }
+                      }}
+                    />
+                  </label>
+                );
+              })}
             </div>
+            {data && (
+              <p className="muted" style={{ fontSize: 12 }}>
+                Candidate scores and recommended schedule update live as you adjust weights. Click <strong>Optimize Lineup</strong> to re-solve from scratch with these priorities.
+              </p>
+            )}
           </div>
         </details>
 
@@ -851,7 +917,7 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
             <div className="panel-head" style={{ marginBottom: 4 }}>
               <h2>Schedule candidates</h2>
               <span className="muted" style={{ fontSize: 12 }}>
-                {data.pareto.recommended_profile ? `Recommended for your weights · ${profileLabel(data.pareto.recommended_profile)}` : "No candidate passed validation"}
+                {liveRecommendedProfile ? `Recommended for your weights · ${profileLabel(liveRecommendedProfile)}` : "No candidate passed validation"}
                 {data.data_completeness != null ? ` · Evidence coverage ${pct(data.data_completeness)}` : ""}
               </span>
             </div>
@@ -868,10 +934,15 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
                     setAttendee(null);
                   }}
                 >
-                  {profileLabel(sol.profile)} · {pct(sol.weighted_score)} · {sol.validation.is_feasible ? "Passed" : "Check failed"}
+                  {profileLabel(sol.profile)} · {pct(liveScore(sol.objectives))} · {sol.validation.is_feasible ? "Feasible" : "Over capacity (Infeasible)"}
                 </button>
               ))}
             </div>
+            {!activeSol.validation.is_feasible && (
+              <p className="notice" role="alert" style={{ borderColor: "#c23b26", color: "#9b2c1d" }}>
+                <strong>Infeasible schedule:</strong> This option exceeds stage capacity. Select a feasible optimized strategy above (e.g. Custom or Balanced Crowd) so every artist fits their assigned stage.
+              </p>
+            )}
           </section>
 
           {/* 4 Key Metrics */}
@@ -1012,8 +1083,9 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
                     );
                   }
                   const p = entry.profile;
+                  const marketCountry = input.market.country.toUpperCase();
                   const spMonthly = p.metrics?.spotify_monthly_listeners?.value ?? p.metrics?.soundcharts_platform_listeners?.value;
-                  const ytRo = p.metrics?.soundcharts_youtube_local_RO?.value;
+                  const ytLocal = p.metrics?.[`soundcharts_youtube_local_${marketCountry}`]?.value;
                   const providers = entry.providers_used?.length
                     ? entry.providers_used.join(", ")
                     : p.sources.map((s) => s.platform).join(", ");
@@ -1031,9 +1103,9 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
                           Spotify monthly listeners: <strong>{Math.round(spMonthly).toLocaleString()}</strong>
                         </p>
                       )}
-                      {ytRo != null && (
+                      {ytLocal != null && (
                         <p style={{ fontSize: 13 }}>
-                          RO YouTube views: <strong>{Math.round(ytRo).toLocaleString()}</strong>
+                          {marketCountry} YouTube views: <strong>{Math.round(ytLocal).toLocaleString()}</strong>
                         </p>
                       )}
                       {p.appearances.length > 0 && (
@@ -1202,7 +1274,6 @@ export function ParetoOptimizer({ input, festival }: { input: ForecastInput; fes
                 </ul>
                 <p>{data.critique.recommended_objective_formulation}</p>
                 <p className="muted">{data.critique.confidence_and_limitations}</p>
-                {data.critique.ai_analysis && <p>AI strategy review · {data.critique.ai_analysis}</p>}
                 {data.critique.required_additional_data.map((item) => <p key={item}>{item}</p>)}
               </div>
             </details>

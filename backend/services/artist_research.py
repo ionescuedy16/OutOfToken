@@ -299,7 +299,8 @@ class ArtistResearchService:
             if not refresh and (previous := self.cached(artist_id, request.country)):
                 is_static = artist_id.startswith(("demo:", "manual:"))
                 needs_web = self.web is not None and "WebResearch" not in previous.providers_used
-                if is_static or (previous.pipeline_revision == PROFILE_REVISION and not needs_web):
+                same_day = previous.collected_at is not None and previous.collected_at.date() == datetime.now(UTC).date()
+                if is_static or (same_day and previous.pipeline_revision == PROFILE_REVISION and not needs_web):
                     return previous
             prefix = artist_id.split(":")[0]
             provider_map = {
@@ -442,7 +443,7 @@ class ArtistResearchService:
                     providers_used.append("WebResearch")
                 else:
                     notices.append("Web research found no supported observations on approved pages.")
-            except (ProviderError, ValidationError, AttributeError, KeyError, TypeError, ImportError) as err:
+            except (ProviderError, ValidationError, AttributeError, KeyError, TypeError, ValueError, ImportError) as err:
                 errors["WebResearch"] = str(err)
                 notices.append("Web research is temporarily unavailable.")
 

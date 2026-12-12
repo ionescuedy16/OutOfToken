@@ -120,7 +120,12 @@ def build_optimization_router(store, forecasts, research_store, critique_model=N
             ids.update(entry.artist_ids)
         for aid in sorted(ids):
             try:
-                research = forecasts.research.research(ResearchRequest(artist_id=aid, country=sim_req.forecast.market.country))
+                # Always run live AI web search on optimizer runs when a web agent is configured
+                force_live_web = getattr(forecasts.research, "web", None) is not None and not aid.startswith(("demo:", "manual:"))
+                research = forecasts.research.research(
+                    ResearchRequest(artist_id=aid, country=sim_req.forecast.market.country),
+                    refresh=force_live_web,
+                )
                 research_results.append(research.model_dump(mode="json"))
             except (ProviderError, ResearchBusy, KeyError) as exc:
                 research_results.append({"artist_id": aid, "error": type(exc).__name__})
@@ -213,7 +218,41 @@ def build_optimization_router(store, forecasts, research_store, critique_model=N
         )
         if critique_model:
             goal_prompt = req.user_goal.strip() or "Analyze the optimized schedule trade-offs, crowd distribution, and real artist demand."
-            critique["ai_analysis"] = explain_strategy_with_model(critique_model, goal_prompt, critique)
+            rec_sol = next(
+                (c for c in pareto.get("pareto_front", []) if c["profile"] == pareto.get("recommended_profile")),
+                pareto.get("pareto_front", [None])[0],
+            )
+            slot_by_artist = {s["artist_id"]: s for s in (rec_sol.get("explanations", []) if rec_sol else [])}
+            artist_brief = []
+            for p in profiles:
+                slot = slot_by_artist.get(p.id, {})
+                sp_m = p.metrics.get("spotify_monthly_listeners") or p.metrics.get("soundcharts_platform_listeners")
+                yt_local = p.metrics.get(f"soundcharts_youtube_local_{sim_req.forecast.market.country}")
+                reported_att = [
+                    {"people": int(m.value), "scope": getattr(m, "geographic_scope", k)}
+                    for k, m in p.metrics.items()
+                    if getattr(m, "metric", k) == "concert_attendance" and m.value is not None
+                ]
+                entry = {
+                    "name": p.name,
+                    "genres": p.genres[:4],
+                    "assigned_stage": slot.get("stage_name"),
+                    "assigned_day": slot.get("day"),
+                    "modeled_peak_crowd": round(slot["peak_demand"]) if slot.get("peak_demand") is not None else None,
+                    "stage_capacity": slot.get("stage_capacity"),
+                }
+                if sp_m and sp_m.value is not None:
+                    entry["spotify_monthly_listeners"] = int(sp_m.value)
+                if yt_local and yt_local.value is not None:
+                    entry[f"youtube_views_{sim_req.forecast.market.country}"] = int(yt_local.value)
+                if reported_att:
+                    entry["web_verified_concert_attendance"] = reported_att[:2]
+                if p.appearances:
+                    entry["web_verified_appearances"] = [f"{a.name} ({a.venue or a.country})" for a in p.appearances[:3]]
+                artist_brief.append(entry)
+            critique["ai_analysis"] = explain_strategy_with_model(
+                critique_model, goal_prompt, critique, artist_brief=artist_brief,
+            )
 
         indices = {artist.id: i for i, artist in enumerate(comparison.affinity.artists)}
         overlaps = []
@@ -268,7 +307,7 @@ def build_optimization_router(store, forecasts, research_store, critique_model=N
         try:
             return firecrawl.research_artist(
                 req.artist_name, country=req.country, max_pages=req.max_pages, refresh=req.refresh,
-                website=forecasts.research.web.website if forecasts.research.web else None,
+                website=getattr(forecasts.research.web, "website", None),
             )
         except FirecrawlConfigError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc

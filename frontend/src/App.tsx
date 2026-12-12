@@ -142,9 +142,15 @@ function VenueTicketsForm({festival,onSaved}:{festival:FestivalConfiguration;onS
   const [status,setStatus]=useState("");
   const [busy,setBusy]=useState(false);
   async function submit(e:React.FormEvent<HTMLFormElement>){
-    e.preventDefault();setBusy(true);setStatus("");
+    e.preventDefault();
+    const soldNum = Number(sold), invNum = Number(inventory);
+    if (soldNum > invNum) {
+      setStatus("Tickets already sold cannot exceed maximum ticket inventory.");
+      return;
+    }
+    setBusy(true);setStatus("");
     try{
-      onSaved(await send<FestivalConfiguration>("/api/festival/tickets",{tickets_sold:Number(sold),ticket_inventory:Number(inventory)},"PUT"));
+      onSaved(await send<FestivalConfiguration>("/api/festival/tickets",{tickets_sold:soldNum,ticket_inventory:invNum},"PUT"));
       setStatus("Ticket inventory saved.");
     }catch(e){setStatus(errorText(e));}finally{setBusy(false);}
   }
@@ -172,7 +178,7 @@ function Sources({festival,onSaved}:{festival:FestivalConfiguration;onSaved:(fes
     {festival.assumptions.map(a=><p className="muted" key={a}>{a}</p>)}</section>
     <ImportHistory onImported={refresh}/>
     <section className="panel"><div className="panel-head"><h2>Historical events</h2><button onClick={()=>void refresh()}>Refresh events</button></div>
-      {error?<p role="alert">{error}</p>:events===null?<p role="status">Loading events.</p>:events.length?<ul className="metric-list">{events.map(event=><li key={event.id}><b>{event.name}</b><span>{event.starts_at.slice(0,10)} · {event.location??"Location unavailable"} {event.sources.find(s=>s.url)?.url&&<a href={event.sources.find(s=>s.url)?.url??undefined}>Source</a>}</span></li>)}</ul>:<p className="muted">No historical events imported.</p>}
+      {error?<p role="alert">{error}</p>:events===null?<p role="status">Loading events.</p>:events.length?<ul className="metric-list">{events.map(event=><li key={event.id}><b>{event.name}</b><span>{event.starts_at.slice(0,10)} · {event.location??"Location unavailable"} {event.sources.find(s=>s.url)?.url&&<a href={event.sources.find(s=>s.url)?.url??undefined} target="_blank" rel="noreferrer">Source</a>}</span></li>)}</ul>:<p className="muted">No historical events imported.</p>}
     </section>
     <section className="panel">
       <h2>Venue configuration</h2>

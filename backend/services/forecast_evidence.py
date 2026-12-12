@@ -48,9 +48,17 @@ def distributions(artist, dimension, as_of):
                 continue
         else:
             match = re.fullmatch(rf"({POPULATIONS}):([A-Z]{{2}}|WORLD):([^:]+)", scope)
-            if not match or match[3] not in AGE_BANDS:
-                continue
-            group, region, bucket = match[1], match[2], match[3]
+            if match and match[3] in AGE_BANDS:
+                group, region, bucket = match[1], match[2], match[3]
+            else:
+                sc_match = re.fullmatch(r"[a-z_]+_followers:age:([^:]+)", scope)
+                if not sc_match:
+                    continue
+                raw_bucket = sc_match[1].strip().lower()
+                bucket = "under18" if raw_bucket in {"<18", "13-17", "under18"} else ("45+" if raw_bucket in {"45-54", "55+", "45+"} else raw_bucket)
+                if bucket not in AGE_BANDS:
+                    continue
+                group, region = "social_followers", "WORLD"
         key = (normalize(item.source.platform), group, region, item.period)
         previous = records[key].get(bucket)
         if previous is not None and previous.value != item.value:
@@ -103,7 +111,15 @@ def artist_reach(artist, market, settings, geo):
                           derived_status, [item.source] if item.source == share.source else [item.source, share.source],
                           "Global listeners multiplied by a matching local share from the same platform and period."))
     if not estimates:
-        # Tier 3a: Verified local YouTube views for the target country
+        # Tier 3a: Grounded local concert/festival attendance reported for this country
+        for item in observations(artist, "concert_attendance", "people", market.forecast_date):
+            if item.geographic_scope.strip().startswith(f"concert_attendance:{market.country}") and item.value > 0:
+                estimates.append((
+                    0.70, item.value * 3.0, DataStatus.ESTIMATED, [item.source],
+                    f"Derived from publicly reported {market.country} festival/concert attendance ({int(item.value):,} people).",
+                ))
+    if not estimates:
+        # Tier 3b: Verified local YouTube views for the target country
         for item in observations(artist, "youtube_country_views", "views", market.forecast_date):
             if item.geographic_scope.strip() == f"youtube_views:{market.country}" and item.value > 0:
                 # Conservative conversion from local YouTube views snapshot to local streaming audience proxy

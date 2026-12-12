@@ -3,7 +3,7 @@ from time import monotonic
 
 from pydantic import ValidationError
 
-from backend.models.contracts import DataSource, DataStatus
+from backend.models.contracts import DataStatus
 from backend.models.copilot import ArtistArgs, CompareArgs, EmptyArgs, Evidence, IncrementArgs, ScenarioArgs, ScenarioCard, SearchArgs
 from backend.models.forecast import ForecastRequest
 from backend.models.research import ResearchRequest

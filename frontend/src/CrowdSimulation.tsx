@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { initialPlayback, playback } from "./playback";
-import type { FormEvent } from "react";
 import { count } from "./TicketForecast";
-import type { ForecastInput } from "./TicketForecast";
 
 interface Zone {
   id: string;
@@ -68,9 +66,7 @@ export interface Comparison {
 }
 
 
-const decimal = new Intl.NumberFormat("en", {maximumFractionDigits:2});
 const clock = (minute:number) => `${String(Math.floor(minute/60)%24).padStart(2,"0")}:${String(Math.floor(minute%60)).padStart(2,"0")}${minute>=1440?" +1d":""}`;
-export type RunSimulation = (index:number, crowd:{agent_count:number;seed:number}, plan?:unknown) => void;
 
 function CanvasMap({ data, frames, minute, heat, mode }: {data:Comparison; frames:CrowdFrame[]; minute:number;heat:boolean;mode:"original"|"optimized"}) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -179,58 +175,4 @@ export function DigitalTwin({ data, preview=false }: {data:Comparison;preview?:b
     </div><label>Timeline<input type="range" min={start} max={last} step="any" value={minute} onChange={e=>dispatch({type:"seek",minute:+e.target.value})}/></label>
     {frame&&<div className="fields">{data.zones.map(z=><div className="inset" key={z.id}><b>{z.name}</b><p>{count.format(frame.zone_population[z.id]??0)} people · {count.format(z.modeled_capacity)} nominal capacity</p></div>)}</div>}</>}
   </section>;
-}
-
-export function Optimizer({ data, input, onRun, busy,error }: {data:Comparison|null;input:ForecastInput;onRun:RunSimulation;busy:boolean;error:string}) {
-  const [mode,setMode]=useState<"original"|"optimized">("optimized");
-  const [day,setDay]=useState(1);
-  const [picked,setPicked]=useState<string|null>(null);
-  const variant=data?.[mode], days=variant?.metrics.daily??[];
-  const activeDay=days.some(d=>d.day===day)?day:1;
-  const slots=variant?.schedule.filter(s=>s.day===activeDay)??[];
-  const comparedSlots=data?[...data.original.schedule,...data.optimized.schedule].filter(s=>s.day===activeDay):[];
-  const first=comparedSlots.length?Math.floor(Math.min(...comparedSlots.map(s=>s.start_minute))/60)*60:900;
-  const last=comparedSlots.length?Math.ceil(Math.max(...comparedSlots.map(s=>s.end_minute))/60)*60:1320;
-  const ticks=Array.from({length:Math.max(1,(last-first)/60)+1},(_,i)=>first+60*i);
-  const chosen=slots.find(s=>s.performance_id===picked);
-  const dayCount=Math.min(7,1+Math.round((Date.parse(input.market.ends_on)-Date.parse(input.market.starts_on))/86400000));
-  function submit(e:FormEvent<HTMLFormElement>){
-    e.preventDefault();const f=new FormData(e.currentTarget);
-    const idx=Number(f.get("lineup")),duration=Number(f.get("duration"));
-    const minutes=(value:FormDataEntryValue|null)=>{const [h,m]=String(value).split(":").map(Number);return h*60+m;};
-    onRun(idx,{agent_count:Number(f.get("agents")),seed:Number(f.get("seed"))},{
-      day_count:dayCount,operating_hours:Array.from({length:dayCount},(_,i)=>({day:i+1,start_minute:minutes(f.get("open")),end_minute:minutes(f.get("close"))})),
-      performances:input.lineups[idx].artist_ids.map(id=>({id,artist_id:id,duration_minutes:duration})),
-    });
-  }
-  return <div className="stack"><form className="panel" onSubmit={submit}><fieldset disabled={busy} className="stack">
-    <div className="panel-head"><h2>Schedule inputs</h2><button className="primary" type="submit">{busy?"Optimizing…":"Regenerate schedule"}</button></div>
-    <div className="fields"><label>Lineup<select name="lineup" required>{input.lineups.map((l,i)=>l.artist_ids.length?<option value={i} key={l.name}>{l.name}</option>:null)}</select></label>
-    <label>Seed<input name="seed" type="number" defaultValue={42} min={0} max={4294967295} required/></label>
-    <label>Representative agents<input name="agents" type="number" defaultValue={2000} min={1000} max={5000} required/></label>
-    <label>Opens<input name="open" type="time" defaultValue="15:00" required/></label>
-    <label>Closes<input name="close" type="time" defaultValue="22:00" required/></label>
-    <label>Set length (minutes)<input name="duration" type="number" min={1} max={240} defaultValue={50} required/></label></div>
-  </fieldset></form>
-  {error&&<p role="alert" className="notice">{error}</p>}
-  {data&&<><section className="panel"><div className="panel-head"><h2>Stage timetable · {data.lineup}</h2>
-    <div className="toolbar"><select value={mode} aria-label="Timetable schedule" onChange={e=>{setMode(e.target.value as typeof mode);setPicked(null);}}><option value="original">Original</option><option value="optimized">Optimized</option></select>
-    <select value={activeDay} aria-label="Timetable day" onChange={e=>{setDay(+e.target.value);setPicked(null);}}>{days.map(d=><option key={d.day} value={d.day}>{d.date}</option>)}</select></div></div>
-    <div className="table-scroll"><div className="timetable"><div className="timeline-row"><b>Stage</b><div className="ticks">{ticks.map(t=><span key={t}>{clock(t)}</span>)}</div></div>
-    {data.zones.filter(z=>z.kind==="stage").map(z=><div className="timeline-row" key={z.id}><b>{z.name}</b><div className="track">
-      {slots.filter(s=>s.stage_id===z.id).map(s=><button type="button" className={picked===s.performance_id?"set selected":"set"} key={s.performance_id} title={s.artist_name}
-        style={{left:`${(s.start_minute-first)/(last-first)*100}%`,width:`${(s.end_minute-s.start_minute)/(last-first)*100}%`}} onClick={()=>setPicked(s.performance_id)}>{s.artist_name}</button>)}
-    </div></div>)}</div></div>
-    {!slots.length&&<p className="muted">No performances on this day.</p>}
-    {chosen&&<p className="inset">{chosen.artist_name} · {clock(chosen.start_minute)}–{clock(chosen.end_minute)}{chosen.fixed?" · Fixed":""}</p>}
-  </section><section className="panel"><h2>Calculated schedule differences</h2><table><thead><tr><th>Metric</th><th>Original</th><th>Optimized</th><th>Change</th></tr></thead><tbody>
-    {([
-      ["Objective cost",data.original.score.objective_cost,data.optimized.score.objective_cost,decimal],
-      ["Affinity conflict",data.original.score.affinity_conflict,data.optimized.score.affinity_conflict,decimal],
-      ["Preferred performance visits",data.original.metrics.preferred_performances_attended,data.optimized.metrics.preferred_performances_attended,count],
-      ["Modeled satisfaction (%)",data.original.metrics.audience_satisfaction*100,data.optimized.metrics.audience_satisfaction*100,decimal],
-      ["Walking minutes per attendee",data.original.metrics.mean_walking_minutes,data.optimized.metrics.mean_walking_minutes,decimal],
-      ["Capacity pressure (person-minutes)",data.original.metrics.stage_capacity_pressure_person_minutes,data.optimized.metrics.stage_capacity_pressure_person_minutes,count],
-    ] as const).map(([label,a,b,f])=><tr key={label}><th>{label}</th><td>{f.format(a)}</td><td>{f.format(b)}</td><td>{b>a?"+":""}{f.format(b-a)}</td></tr>)}</tbody></table></section></>}
-  </div>;
 }

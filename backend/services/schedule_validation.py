@@ -106,6 +106,7 @@ def validate_schedule(plan, graph, proposed, *, capacity_peaks=None, objective_m
 def preferred_demand_peaks(graph, schedule, cohort, artist_ids):
     """Reconstruct nominal peaks directly from arrival/departure events and published times."""
     import numpy as np
+    from backend.services.scheduling import SET_ATTENDANCE_FACTOR
 
     if not cohort.weight.sum():
         return None
@@ -114,7 +115,7 @@ def preferred_demand_peaks(graph, schedule, cohort, artist_ids):
     for slot in schedule:
         day = slot.day - 1
         rows = cohort.daily[day]
-        weights = cohort.weight[rows] * cohort.preference[rows, indices[slot.artist_id]] * 0.55
+        weights = cohort.weight[rows] * cohort.preference[rows, indices[slot.artist_id]] * SET_ATTENDANCE_FACTOR
         deltas = np.bincount(cohort.arrivals[day, rows], weights=weights, minlength=1441)
         deltas -= np.bincount(cohort.departures[day, rows], weights=weights, minlength=1441)
         demand = np.cumsum(deltas)[slot.start_minute:slot.end_minute]

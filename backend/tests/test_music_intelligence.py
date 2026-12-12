@@ -8,10 +8,9 @@ import httpx
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
-from backend.models.contracts import DataStatus
 from backend.models.forecast import FestivalMarket, ForecastSettings
 from backend.models.research import ResearchRequest
-from backend.providers.artists import ManualInputProvider, MusicBrainzProvider
+from backend.providers.artists import ManualInputProvider
 from backend.providers.http import ProviderError, ProviderHttp
 from backend.providers.music_intelligence import ChartmetricProvider, SpotifyProvider, YouTubeProvider
 from backend.providers.soundcharts import SoundchartsProvider

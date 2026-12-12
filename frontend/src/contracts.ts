@@ -130,13 +130,6 @@ export interface HistoricalEvent {
   sources: DataSource[];
 }
 
-export interface AudienceSegment {
-  id: string;
-  label: string;
-  demographics: Record<string, DataObservation>;
-  artist_affinity: Record<string, DataObservation>;
-}
-
 export interface StageConfiguration {
   id: string;
   name: string;
@@ -160,32 +153,4 @@ export interface StageUpdate {
   capacity: number;
   map_x: number;
   map_y: number;
-}
-
-export interface LineupScenario {
-  id: string;
-  festival_id: string;
-  name: string;
-  artist_ids: string[];
-}
-
-export interface TicketForecast {
-  scenario_id: string;
-  forecast_for: string;
-  projected_tickets_sold: DataObservation;
-}
-
-export interface PerformanceSlot {
-  id: string;
-  stage_id: string;
-  artist_id: string;
-  starts_at: string;
-  ends_at: string;
-}
-
-export interface SimulationFrame {
-  scenario_id: string;
-  timestamp: string;
-  elapsed: DataObservation;
-  stage_occupancy: Record<string, DataObservation>;
 }

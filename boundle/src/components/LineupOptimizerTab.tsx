@@ -207,7 +207,12 @@ export function LineupOptimizerTab({
       end.setUTCDate(end.getUTCDate() + Math.max(1, activeIteration.days) - 1);
       const endsOn = end.toISOString().slice(0, 10);
       const today = new Date().toISOString().slice(0, 10);
-      const forecastDate = today <= activeIteration.startDate ? today : activeIteration.startDate;
+      let forecastDate = today;
+      if (today >= activeIteration.startDate) {
+        const preSale = new Date(start);
+        preSale.setUTCDate(preSale.getUTCDate() - 60);
+        forecastDate = preSale.toISOString().slice(0, 10);
+      }
 
       // ForecastCompareRequest requires at least 2 lineups (active iteration + baseline reference)
       const otherIter = lab.iterations.find(
@@ -244,7 +249,7 @@ export function LineupOptimizerTab({
               { name: activeIteration.name, artist_ids: ids },
               { name: baselineName, artist_ids: baselineArtistIds },
             ],
-            settings: { samples: 0 },
+            settings: { samples: 200 },
           },
         },
       };
@@ -276,8 +281,8 @@ export function LineupOptimizerTab({
   const explanationsList = (rec?.explanations as Array<Record<string, unknown>> | undefined) ?? [];
   const explanationByArtist = new Map<string, Record<string, unknown>>();
   for (const ex of explanationsList) {
-    const key = String(ex.performance_id ?? ex.artist_id ?? '');
-    if (key) explanationByArtist.set(key, ex);
+    if (ex.performance_id) explanationByArtist.set(String(ex.performance_id), ex);
+    if (ex.artist_id) explanationByArtist.set(String(ex.artist_id), ex);
   }
 
   const rawObjectives = (rec?.objectives as Record<string, unknown> | undefined) ?? null;
@@ -774,13 +779,16 @@ export function LineupOptimizerTab({
                       0;
                     const peak =
                       slot.peak_crowd ??
+                      (typeof ex?.peak_demand === 'number' ? ex.peak_demand : undefined) ??
                       (typeof ex?.peak_crowd === 'number' ? ex.peak_crowd : undefined) ??
                       slot.mean_crowd ??
+                      (typeof ex?.expected_demand === 'number' ? ex.expected_demand : undefined) ??
                       (typeof ex?.mean_crowd === 'number' ? ex.mean_crowd : undefined) ??
                       0;
                     const pct = cap > 0 ? Math.round((peak / cap) * 100) : 0;
                     const rationale =
                       slot.rationale ||
+                      (typeof ex?.explanation === 'string' ? ex.explanation : '') ||
                       (typeof ex?.rationale === 'string' ? ex.rationale : '') ||
                       (typeof ex?.reason === 'string' ? ex.reason : '') ||
                       'Optimized for stage capacity & crowd balance.';

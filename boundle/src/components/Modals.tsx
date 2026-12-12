@@ -8,8 +8,17 @@ import {
   ShieldCheck,
   CheckCircle2,
   Loader2,
+  UserPlus,
+  Users,
+  Crown,
 } from 'lucide-react';
-import type { PublishPolicy, Workspace, WorkspaceCanvasGateConfig } from '../types';
+import type {
+  DemoUser,
+  PublishPolicy,
+  UserRole,
+  Workspace,
+  WorkspaceCanvasGateConfig,
+} from '../types';
 import {
   DEFAULT_CANVAS_FILE,
   defaultCanvasForWorkspace,
@@ -554,6 +563,275 @@ export function NewWorkspaceModal({ isOpen, onClose, onCreate }: NewWorkspaceMod
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+interface ManageUsersModalProps {
+  isOpen: boolean;
+  workspaceName: string;
+  departments: string[];
+  users: DemoUser[];
+  activeUserId: string;
+  isSuperAdmin: boolean;
+  onClose: () => void;
+  onSelectUser: (user: DemoUser) => void;
+  onCreateUser: (newUser: DemoUser) => void;
+  onDeleteUser: (userId: string) => void;
+}
+
+export function ManageUsersModal({
+  isOpen,
+  workspaceName,
+  departments,
+  users,
+  activeUserId,
+  isSuperAdmin,
+  onClose,
+  onSelectUser,
+  onCreateUser,
+  onDeleteUser,
+}: ManageUsersModalProps) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<UserRole>('dept_admin');
+  const [department, setDepartment] = useState(departments[0] ?? 'Product & Tech');
+
+  useEffect(() => {
+    if (isOpen && departments.length > 0 && !departments.includes(department)) {
+      setDepartment(departments[0]);
+    }
+  }, [isOpen, departments, department]);
+
+  if (!isOpen) return null;
+
+  const superAdmins = users.filter((u) => u.role === 'super_admin');
+  const deptAdmins = users.filter((u) => u.role === 'dept_admin');
+  const members = users.filter((u) => u.role === 'member');
+
+  const handleAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || !name.trim()) return;
+    const cleanName = name.trim();
+    const initials = cleanName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? '')
+      .join('');
+    const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '.');
+    onCreateUser({
+      id: `user-${Date.now()}`,
+      name: cleanName,
+      email: email.trim() || `${slug}@boundle.io`,
+      initials: initials || 'AD',
+      role,
+      department: role === 'super_admin' ? undefined : department,
+    });
+    setName('');
+    setEmail('');
+  };
+
+  const renderUserRow = (user: DemoUser) => {
+    const active = user.id === activeUserId;
+    const roleLabel =
+      user.role === 'super_admin'
+        ? 'Admin Suprem'
+        : user.role === 'dept_admin'
+          ? `Admin · ${user.department}`
+          : `Membru · ${user.department ?? 'General'}`;
+    return (
+      <div
+        key={user.id}
+        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${
+          active
+            ? 'border-[#141414] bg-[#F6F5EF]'
+            : 'border-[#E7E6E0] bg-white hover:border-[#CFCFC6]'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+              user.role === 'super_admin'
+                ? 'bg-[#141414] text-white'
+                : user.role === 'dept_admin'
+                  ? 'bg-[#EFECE3] text-[#141414]'
+                  : 'bg-[#F4F3EE] text-[#52524E]'
+            }`}
+          >
+            {user.initials}
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[13px] font-semibold text-[#141414]">
+                {user.name}
+              </span>
+              {user.role === 'super_admin' && (
+                <Crown className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+              )}
+            </div>
+            <div className="truncate text-[11px] text-[#7A7973]">
+              {roleLabel} · {user.email}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectUser(user);
+              onClose();
+            }}
+            className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold transition ${
+              active
+                ? 'bg-[#141414] text-white'
+                : 'border border-[#DFDED7] bg-white text-[#141414] hover:border-[#141414]'
+            }`}
+          >
+            {active ? 'Activ' : 'Comută'}
+          </button>
+          {isSuperAdmin && user.role !== 'super_admin' && (
+            <button
+              type="button"
+              onClick={() => onDeleteUser(user.id)}
+              aria-label={`Șterge ${user.name}`}
+              className="rounded-lg p-1.5 text-[#8A8983] transition hover:bg-red-50 hover:text-red-700"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E7E6E0] bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-[#EAEAE4] px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#F4F3EE] text-[#141414]">
+              <Users className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-[15px] font-semibold text-[#141414]">
+                Conturi &amp; Admini · {workspaceName}
+              </h2>
+              <p className="text-xs text-[#7A7973]">
+                {superAdmins.length} Admin Suprem · {deptAdmins.length} Admini Departament · {members.length} Membri
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="rounded-lg p-1.5 text-[#62625E] hover:bg-[#F3F2EC] hover:text-[#141414]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {/* Create new admin / account (Super Admin only) */}
+          <div className="rounded-2xl border border-[#E7E6E0] bg-[#F6F5EF] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserPlus className="h-4 w-4 text-[#141414]" />
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#141414]">
+                  Creează Admin / Cont nou
+                </h3>
+              </div>
+              {!isSuperAdmin && (
+                <span className="rounded-full border border-[#DFDED7] bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#62625E]">
+                  Doar Admin Suprem
+                </span>
+              )}
+            </div>
+
+            {isSuperAdmin ? (
+              <form onSubmit={handleAdd} className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Nume complet (ex. Laura Ionescu)"
+                  className="rounded-xl border border-[#DFDED7] bg-white px-3 py-2 text-xs text-[#141414] placeholder-[#8A8983] focus:border-[#141414] focus:outline-none"
+                />
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email (opțional, ex. laura@companie.ro)"
+                  className="rounded-xl border border-[#DFDED7] bg-white px-3 py-2 text-xs text-[#141414] placeholder-[#8A8983] focus:border-[#141414] focus:outline-none"
+                />
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  className="rounded-xl border border-[#DFDED7] bg-white px-3 py-2 text-xs font-medium text-[#141414] focus:border-[#141414] focus:outline-none"
+                >
+                  <option value="dept_admin">Admin de Departament (Admin mic)</option>
+                  <option value="member">Membru echipă (User Portal)</option>
+                  <option value="super_admin">Admin Suprem (Toate dep.)</option>
+                </select>
+                <div className="flex gap-2">
+                  {role !== 'super_admin' && (
+                    <select
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                      className="min-w-0 flex-1 rounded-xl border border-[#DFDED7] bg-white px-3 py-2 text-xs font-medium text-[#141414] focus:border-[#141414] focus:outline-none"
+                    >
+                      {departments.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="submit"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#141414] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#2A2A2A]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Adaugă
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="mt-2 text-xs text-[#62625E]">
+                Comută pe contul de <strong>Admin Suprem</strong> pentru a crea admini noi sau conturi de membri.
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A8983]">
+              Admin Suprem ({superAdmins.length})
+            </h4>
+            <div className="space-y-2">{superAdmins.map(renderUserRow)}</div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A8983]">
+              Admini de Departament ({deptAdmins.length})
+            </h4>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {deptAdmins.map(renderUserRow)}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A8983]">
+              Membri Demo ({members.length})
+            </h4>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {members.map(renderUserRow)}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

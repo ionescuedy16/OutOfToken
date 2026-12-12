@@ -94,6 +94,17 @@ export type AdminRole =
   | { kind: 'super_admin' }
   | { kind: 'dept_admin'; department: string };
 
+export type UserRole = 'super_admin' | 'dept_admin' | 'member';
+
+export interface DemoUser {
+  id: string;
+  name: string;
+  email: string;
+  initials: string;
+  role: UserRole;
+  department?: string;
+}
+
 export interface WorkspaceCanvasGateConfig {
   canvasFile: string;
   enforceGate: boolean;
@@ -107,6 +118,7 @@ export interface Workspace {
   domain: string;
   accentColor: string;
   departments?: string[];
+  users?: DemoUser[];
   techStack: string[];
   ideas: RawIdea[];
   bundles: FeatureBundle[];

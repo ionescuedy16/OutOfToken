@@ -13,7 +13,7 @@ import {
   Radio,
   Folder,
 } from 'lucide-react';
-import type { AdminRole, AIMode, Workspace } from '../types';
+import type { AdminRole, AIMode, DemoUser, Workspace } from '../types';
 
 export type ViewMode = 'user' | 'admin';
 export type AdminTab = 'studio' | 'blueprint' | 'tests' | 'monitor';
@@ -24,13 +24,16 @@ interface SidebarProps {
   viewMode: ViewMode;
   adminTab: AdminTab;
   adminRole: AdminRole;
+  users: DemoUser[];
+  activeUser: DemoUser;
   aiMode: AIMode;
   aiProviderLabel: string;
   monitorRunCount: number;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSelectWorkspace: (id: string) => void;
-  onChangeAdminRole: (role: AdminRole) => void;
+  onSelectUser: (user: DemoUser) => void;
+  onOpenManageUsers: () => void;
   onNavigate: (mode: ViewMode, tab?: AdminTab) => void;
   onOpenNewWorkspace: () => void;
   onOpenEditStack: () => void;
@@ -50,22 +53,25 @@ export function Sidebar({
   viewMode,
   adminTab,
   adminRole,
+  users,
+  activeUser,
   aiMode,
   aiProviderLabel,
   monitorRunCount,
   mobileOpen,
   onCloseMobile,
   onSelectWorkspace,
-  onChangeAdminRole,
+  onSelectUser,
+  onOpenManageUsers,
   onNavigate,
   onOpenNewWorkspace,
   onOpenEditStack,
   onResetDemo,
 }: SidebarProps) {
-  const departments = activeWorkspace.departments?.length
-    ? activeWorkspace.departments
-    : ['Product & Tech', 'Marketing', 'Producție & Ops', 'Financiar'];
-  const isSuperAdmin = adminRole.kind === 'super_admin';
+  const isSuperAdmin = adminRole.kind === 'super_admin' && activeUser.role === 'super_admin';
+  const superAdmins = users.filter((u) => u.role === 'super_admin');
+  const deptAdmins = users.filter((u) => u.role === 'dept_admin');
+  const members = users.filter((u) => u.role === 'member');
   const publicBundleCount = activeWorkspace.bundles.filter((b) => b.isPublic).length;
 
   const navItems: Array<{
@@ -304,30 +310,56 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Bottom Role Switcher (Super Admin vs Department Admin) + Stack & Reset */}
+      {/* Bottom Account Switcher (1 Super Admin, Dept Admins, 3 Members) + Manage Admins */}
       <div className="mt-5 space-y-2.5 border-t border-[#EAEAE4] pt-3.5 px-1">
-        <label className="block px-1 text-[10.5px] font-medium uppercase tracking-wider text-[#8A8983]">
-          Rol Admin Activ
+        <div className="px-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[10.5px] font-medium uppercase tracking-wider text-[#8A8983]">
+              Cont Demo Activ
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenManageUsers();
+                onCloseMobile();
+              }}
+              className="text-[11px] font-semibold text-[#141414] underline decoration-[#CFCFC6] underline-offset-2 hover:decoration-[#141414]"
+            >
+              {isSuperAdmin ? '+ Admin nou' : `Conturi (${users.length})`}
+            </button>
+          </div>
           <select
-            value={adminRole.kind === 'super_admin' ? '__super__' : adminRole.department}
+            aria-label="Cont Demo Activ"
+            value={activeUser.id}
             onChange={(e) => {
-              const val = e.target.value;
-              onChangeAdminRole(
-                val === '__super__'
-                  ? { kind: 'super_admin' }
-                  : { kind: 'dept_admin', department: val }
-              );
+              const found = users.find((u) => u.id === e.target.value);
+              if (found) onSelectUser(found);
             }}
-            className="mt-1 block w-full rounded-xl border border-[#DFDED7] bg-[#F6F5EF] px-2.5 py-1.5 text-xs font-semibold normal-case tracking-normal text-[#141414] focus:border-[#141414] focus:outline-none"
+            className="mt-1 block w-full rounded-xl border border-[#DFDED7] bg-[#F6F5EF] px-2.5 py-1.5 text-xs font-semibold text-[#141414] focus:border-[#141414] focus:outline-none"
           >
-            <option value="__super__">Super Admin (Toate dep.)</option>
-            {departments.map((dept) => (
-              <option key={dept} value={dept}>
-                Dept Admin · {dept}
-              </option>
-            ))}
+            <optgroup label="Admin Suprem">
+              {superAdmins.map((u) => (
+                <option key={u.id} value={u.id}>
+                  ★ {u.name} (Admin Suprem)
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Admini Departament">
+              {deptAdmins.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} · {u.department}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Membri (User Portal)">
+              {members.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name} (Membru)
+                </option>
+              ))}
+            </optgroup>
           </select>
-        </label>
+        </div>
 
         <div className="flex items-center justify-between gap-2">
           <button

@@ -1,4 +1,4 @@
-import type { Workspace } from '../types';
+import type { DemoUser, Workspace } from '../types';
 
 export const DEFAULT_DEPARTMENTS = [
   'Product & Tech',
@@ -7,6 +7,83 @@ export const DEFAULT_DEPARTMENTS = [
   'Financiar',
   'HR & Legal',
 ];
+
+const DEPT_ADMIN_NAMES = [
+  'Andrei Radu',
+  'Ioana Stan',
+  'Mihai Ene',
+  'Sofia Marin',
+  'Dan Pavel',
+  'Cristina Luca',
+  'Radu Moldovan',
+];
+
+function initialsFor(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+export function createDefaultUsersForDepartments(
+  departments: string[],
+  wsId = 'boundle'
+): DemoUser[] {
+  const slug = wsId.replace(/^ws-/, '').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'boundle';
+  const depts = departments.length > 0 ? departments : DEFAULT_DEPARTMENTS;
+
+  const superAdmin: DemoUser = {
+    id: `${wsId}-user-super`,
+    name: 'Alex Ionescu',
+    email: `alex.admin@${slug}.io`,
+    initials: 'AI',
+    role: 'super_admin',
+  };
+
+  const deptAdmins: DemoUser[] = depts.map((dept, index) => {
+    const name = DEPT_ADMIN_NAMES[index % DEPT_ADMIN_NAMES.length];
+    const first = name.split(' ')[0].toLowerCase();
+    return {
+      id: `${wsId}-user-dept-${index + 1}`,
+      name,
+      email: `${first}.${index + 1}@${slug}.io`,
+      initials: initialsFor(name),
+      role: 'dept_admin',
+      department: dept,
+    };
+  });
+
+  const members: DemoUser[] = [
+    {
+      id: `${wsId}-user-mem-1`,
+      name: 'Maria Popescu',
+      email: `maria@${slug}.io`,
+      initials: 'MP',
+      role: 'member',
+      department: depts[0],
+    },
+    {
+      id: `${wsId}-user-mem-2`,
+      name: 'Vlad Georgescu',
+      email: `vlad@${slug}.io`,
+      initials: 'VG',
+      role: 'member',
+      department: depts[1] ?? depts[0],
+    },
+    {
+      id: `${wsId}-user-mem-3`,
+      name: 'Elena Dumitru',
+      email: `elena@${slug}.io`,
+      initials: 'ED',
+      role: 'member',
+      department: depts[2] ?? depts[0],
+    },
+  ];
+
+  return [superAdmin, ...deptAdmins, ...members];
+}
 
 export function createCanvasGateWorkspace(): Workspace {
   return {

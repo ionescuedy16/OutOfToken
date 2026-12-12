@@ -3,12 +3,18 @@ import type {
   AdminRole,
   AIEvaluationOutcome,
   AIMode,
+  DemoUser,
   PublishPolicy,
   SavedCanvasGateReview,
   Workspace,
   WorkspaceCanvasGateConfig,
 } from './types';
-import { createCanvasGateWorkspace, createSeedWorkspaces } from './data/seedWorkspaces';
+import {
+  createCanvasGateWorkspace,
+  createDefaultUsersForDepartments,
+  createSeedWorkspaces,
+  DEFAULT_DEPARTMENTS,
+} from './data/seedWorkspaces';
 import { evaluateAndBundleIdea, fetchAIStatus } from './services/aiEngine';
 import { Sidebar, type AdminTab, type ViewMode } from './components/Header';
 import { KpiHeaderBand, type SortOrder } from './components/KpiHeaderBand';
@@ -17,7 +23,7 @@ import { PublicBoardTab } from './components/PublicBoardTab';
 import { BlueprintTab } from './components/BlueprintTab';
 import { TestsTab } from './components/TestsTab';
 import { MonitorTab } from './components/MonitorTab';
-import { EditStackDrawer, NewWorkspaceModal } from './components/Modals';
+import { EditStackDrawer, ManageUsersModal, NewWorkspaceModal } from './components/Modals';
 import {
   beginIdeaRun,
   clearIdeaRuns,
@@ -199,6 +205,7 @@ export function App() {
   });
   const [selectedBundleId, setSelectedBundleId] = useState<string | null>(null);
   const [adminRole, setAdminRole] = useState<AdminRole>({ kind: 'super_admin' });
+  const [activeUserId, setActiveUserId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -219,10 +226,19 @@ export function App() {
 
   const [isEditStackOpen, setIsEditStackOpen] = useState(false);
   const [isNewWorkspaceOpen, setIsNewWorkspaceOpen] = useState(false);
+  const [isManageUsersOpen, setIsManageUsersOpen] = useState(false);
 
   const monitorRuns = useIdeaRuns();
   const activeWorkspace =
     workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
+  const activeDepartments = activeWorkspace.departments?.length
+    ? activeWorkspace.departments
+    : DEFAULT_DEPARTMENTS;
+  const workspaceUsers = activeWorkspace.users?.length
+    ? activeWorkspace.users
+    : createDefaultUsersForDepartments(activeDepartments, activeWorkspace.id);
+  const activeUser =
+    workspaceUsers.find((u) => u.id === activeUserId) || workspaceUsers[0];
 
   useEffect(() => {
     try {
@@ -346,6 +362,7 @@ export function App() {
   const handleSelectWorkspace = (id: string) => {
     setActiveWorkspaceId(id);
     setAdminRole({ kind: 'super_admin' });
+    setActiveUserId('');
     setSelectedBundleId(null);
     setLastBannerMessage(null);
     setLastHighlightedBundleId(null);
@@ -705,6 +722,53 @@ export function App() {
     setComposerOpen((o) => !o);
   };
 
+  const handleSelectUser = (user: DemoUser) => {
+    setActiveUserId(user.id);
+    if (user.role === 'super_admin') {
+      setAdminRole({ kind: 'super_admin' });
+      setViewMode('admin');
+    } else if (user.role === 'dept_admin') {
+      setAdminRole({
+        kind: 'dept_admin',
+        department: user.department || activeDepartments[0],
+      });
+      setViewMode('admin');
+    } else {
+      setViewMode('user');
+    }
+  };
+
+  const handleCreateUser = (newUser: DemoUser) => {
+    if (adminRole.kind !== 'super_admin') return;
+    updateActiveWorkspace((ws) => {
+      const currentUsers = ws.users?.length
+        ? ws.users
+        : createDefaultUsersForDepartments(ws.departments ?? DEFAULT_DEPARTMENTS, ws.id);
+      return {
+        ...ws,
+        users: [...currentUsers, newUser],
+      };
+    });
+  };
+
+  const handleDeleteUser = (userId: string) => {
+    if (adminRole.kind !== 'super_admin') return;
+    updateActiveWorkspace((ws) => {
+      const currentUsers = ws.users?.length
+        ? ws.users
+        : createDefaultUsersForDepartments(ws.departments ?? DEFAULT_DEPARTMENTS, ws.id);
+      const filtered = currentUsers.filter((u) => u.id !== userId || u.role === 'super_admin');
+      return {
+        ...ws,
+        users: filtered,
+      };
+    });
+    if (activeUserId === userId) {
+      setActiveUserId('');
+      setAdminRole({ kind: 'super_admin' });
+    }
+  };
+
   return (
     <div className="flex min-h-screen bg-white text-[#141414]">
       <Sidebar
@@ -713,13 +777,16 @@ export function App() {
         viewMode={viewMode}
         adminTab={adminTab}
         adminRole={adminRole}
+        users={workspaceUsers}
+        activeUser={activeUser}
         aiMode={aiMode}
         aiProviderLabel={AI_PROVIDER_NAMES[aiProvider] ?? aiProvider}
         monitorRunCount={monitorRuns.length}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSelectWorkspace={handleSelectWorkspace}
-        onChangeAdminRole={setAdminRole}
+        onSelectUser={handleSelectUser}
+        onOpenManageUsers={() => setIsManageUsersOpen(true)}
         onNavigate={handleNavigate}
         onOpenNewWorkspace={() => setIsNewWorkspaceOpen(true)}
         onOpenEditStack={() => setIsEditStackOpen(true)}
@@ -758,7 +825,7 @@ export function App() {
                 null
               }
               onVote={handleVote}
-              onSubmitUserIdea={(text, dept) => handleSubmitIdea(text, 'Internal User', dept)}
+              onSubmitUserIdea={(text, dept) => handleSubmitIdea(text, activeUser.name, dept)}
               onOpenMonitor={() => handleNavigate('admin', 'monitor')}
             />
           ) : adminTab === 'studio' ? (
@@ -774,7 +841,7 @@ export function App() {
               lastBannerMessage={lastBannerMessage}
               onCloseComposer={() => setComposerOpen(false)}
               onOpenComposer={() => setComposerOpen(true)}
-              onSubmitIdea={(text, dept) => handleSubmitIdea(text, 'Admin / PM', dept)}
+              onSubmitIdea={(text, dept) => handleSubmitIdea(text, activeUser.name, dept)}
               onToggleBundlePublic={handleToggleBundlePublic}
               onEditBundle={handleEditBundle}
               onWaitBundle={handleWaitBundle}
@@ -818,6 +885,19 @@ export function App() {
         isOpen={isNewWorkspaceOpen}
         onClose={() => setIsNewWorkspaceOpen(false)}
         onCreate={handleCreateWorkspace}
+      />
+
+      <ManageUsersModal
+        isOpen={isManageUsersOpen}
+        workspaceName={activeWorkspace.name}
+        departments={activeDepartments}
+        users={workspaceUsers}
+        activeUserId={activeUser.id}
+        isSuperAdmin={adminRole.kind === 'super_admin' && activeUser.role === 'super_admin'}
+        onClose={() => setIsManageUsersOpen(false)}
+        onSelectUser={handleSelectUser}
+        onCreateUser={handleCreateUser}
+        onDeleteUser={handleDeleteUser}
       />
     </div>
   );

@@ -843,3 +843,103 @@ tr.row-active {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Artist Dossier (update2) adapted to CROWDOS warm-editorial light palette */
+.artist-dossier {
+  display: grid;
+  gap: 14px;
+  margin-top: 6px;
+}
+.artist-dossier-grid,
+.artist-highlights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+}
+.artist-highlights {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  margin: 0;
+}
+.artist-highlights > div,
+.artist-data-card {
+  min-width: 0;
+  border: 1px solid var(--rule, #d8d2c7);
+  background: #ffffff;
+  padding: 12px 14px;
+}
+.artist-highlights dt,
+.artist-data-card h4 {
+  font-weight: 700;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #5e5b53);
+}
+.artist-highlights dd {
+  margin: 0;
+}
+.artist-highlights dd:first-of-type {
+  font-size: clamp(18px, 2.4vw, 24px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent, #1e4d43);
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.artist-data-card h4 {
+  margin: 0 0 8px;
+}
+.artist-data-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.artist-data-list > li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule, #d8d2c7);
+  overflow-wrap: anywhere;
+}
+.artist-data-list > li:last-child {
+  border-bottom: 0;
+}
+.artist-data-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 5px 12px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.artist-data-line strong:first-child {
+  font-weight: 600;
+}
+.artist-data-meta,
+.artist-data-card blockquote {
+  margin: 3px 0;
+  color: var(--muted, #5e5b53);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.artist-data-card p {
+  margin-top: 3px;
+}
+.artist-data-card details:not(.artist-data-more) summary {
+  font-size: 12px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+.artist-data-card blockquote {
+  border-left: 2px solid var(--rule, #d8d2c7);
+  padding-left: 8px;
+}
+.artist-data-warning {
+  color: #9b2c1d;
+  font-size: 12px;
+}
+.artist-data-more {
+  border-top: 1px solid var(--rule, #d8d2c7);
+  margin-top: 4px;
+  padding-top: 4px;
+}

@@ -19,8 +19,16 @@ export interface ArtistEvidence extends DataObservation {
   metric: string;
   geographic_scope: string;
   period: string | null;
+  observed_on?: string | null;
   evidence_excerpt: string | null;
   confidence_explanation: string;
+  provider_measurement?: {
+    endpoint: string;
+    field: string;
+    reported_at: string;
+    check: "provider_reported" | "consistent" | "incompatible" | "conflict";
+  } | null;
+  validation_status?: string | null;
 }
 
 export interface EventAppearance {
@@ -31,6 +39,9 @@ export interface EventAppearance {
   source: DataSource;
   status: DataStatus;
   evidence_excerpt: string | null;
+  kind?: string | null;
+  edition_year?: number | null;
+  performance_status?: string | null;
 }
 
 export interface ArtistCandidate {
@@ -77,19 +88,91 @@ export interface ResearchBudgetStatus {
   default_mode: ResearchMode;
 }
 
-export interface MarketAppearance {
-  name: string;
-  event_date: string | null;
-  edition_year: number | null;
-  performance_status: string | null;
-  status: DataStatus;
+export interface IntelligenceFact {
+  category: string;
+  attribute: string;
+  value: string;
+  number: number | null;
+  unit: string | null;
+  scope: string;
+  platform: string | null;
+  observed_on: string | null;
   source: DataSource;
+  status: DataStatus;
+  basis: "measured" | "documented" | "proxy" | "assumption";
+  evidence: string | null;
+  usage: string[];
+  retrieved_at: string | null;
+  conflict: boolean;
+}
+
+export interface ArtistIntelligence {
+  depth: "quick" | "standard" | "deep";
+  aliases: string[];
+  links: DataSource[];
+  facts: IntelligenceFact[];
+  relationships: {
+    name: string;
+    kind: string;
+    status: DataStatus;
+    source: DataSource | null;
+    evidence: string | null;
+    shared_listener_percent?: number | null;
+    platform?: string | null;
+    period?: string | null;
+  }[];
+  completeness: Record<string, string>;
+  stale_categories: string[];
+  limitations: string[];
 }
 
 export interface ArtistMarketSummary {
   country: string;
-  appearances: MarketAppearance[];
-  relevance: { score: number | null; completeness: number; confidence?: number | null };
+  monthly_listeners: ArtistEvidence | null;
+  audience_share: ArtistEvidence | null;
+  cities: ArtistEvidence[];
+  charts: ArtistEvidence[];
+  trends: ArtistEvidence[];
+  demographics: ArtistEvidence[];
+  concert_metrics: ArtistEvidence[];
+  partial_streaming: ArtistEvidence[];
+  appearances: EventAppearance[];
+  festival_editions: {
+    name: string;
+    year: number;
+    location: string;
+    observations: { metric: string; value: number; qualifier: string; as_of: string | null; source: DataSource; notes: string | null }[];
+  }[];
+  co_appearances: string[];
+  related_artists: string[];
+  demand_potential?: {
+    score: number | null;
+    status: DataStatus;
+    coverage: number;
+    confidence: number;
+    factors: {
+      kind: string;
+      label: string;
+      weight: number;
+      score: number | null;
+      status: DataStatus;
+      confidence: number;
+      explanation: string;
+      sources: DataSource[];
+    }[];
+    comparable_artists: string[];
+    limitations: string[];
+    forecast_use: string;
+    method: string;
+  } | null;
+  relevance: {
+    score: number | null;
+    status?: DataStatus;
+    completeness: number;
+    confidence?: number | null;
+    method?: string;
+    signals?: { kind: string; score: number; weight: number; explanation: string; sources: DataSource[] }[];
+  };
 }
 
 export interface ResearchResult {
@@ -162,6 +245,8 @@ export interface ArtistProfile {
   subgenres: string[];
   similar_artists: string[];
   appearances: EventAppearance[];
+  research_signals?: { kind: string; claim: string; source: DataSource; status: DataStatus }[];
+  intelligence?: ArtistIntelligence | null;
   market?: ArtistMarketSummary | null;
   data_quality_warnings?: { code: string; message: string }[];
 }

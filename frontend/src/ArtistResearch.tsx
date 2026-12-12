@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { request, send } from "./api";
+import { ArtistDossier } from "./ArtistDossier";
 import type { ForecastArtist } from "./forecastContracts";
 import type { FormEvent } from "react";
 import type {
@@ -612,6 +613,9 @@ function Profile({
           )}
         </section>
       )}
+
+      {/* 5.6 FULL STRUCTURED ARTIST DOSSIER (update2) */}
+      <ArtistDossier profile={profile} />
 
       {/* 6. DATA QUALITY & PROVENANCE */}
       <section aria-label="Data quality and provenance" style={{ border: "1px solid var(--rule, #d8d2c7)", padding: "12px", background: "#f7f4ec" }}>

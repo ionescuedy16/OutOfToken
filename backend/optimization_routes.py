@@ -120,12 +120,16 @@ def build_optimization_router(store, forecasts, research_store, critique_model=N
             ids.update(entry.artist_ids)
         for aid in sorted(ids):
             try:
-                # Always run live AI web search on optimizer runs when a web agent is configured
-                force_live_web = getattr(forecasts.research, "web", None) is not None and not aid.startswith(("demo:", "manual:"))
-                research = forecasts.research.research(
-                    ResearchRequest(artist_id=aid, country=sim_req.forecast.market.country),
-                    refresh=force_live_web,
-                )
+                # Reuse already-researched artist profiles from SQLite immediately instead of
+                # blocking optimization for minutes re-scraping every artist; fetch quick metadata only if missing.
+                existing = forecasts.research.cached(aid, sim_req.forecast.market.country)
+                if existing is not None:
+                    research = existing
+                else:
+                    research = forecasts.research.research(
+                        ResearchRequest(artist_id=aid, country=sim_req.forecast.market.country, mode="quick"),
+                        refresh=False,
+                    )
                 research_results.append(research.model_dump(mode="json"))
             except (ProviderError, ResearchBusy, KeyError) as exc:
                 research_results.append({"artist_id": aid, "error": type(exc).__name__})

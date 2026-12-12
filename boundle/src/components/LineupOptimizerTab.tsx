@@ -259,16 +259,71 @@ export function LineupOptimizerTab({
   };
 
   const result = activeIteration.result ?? null;
-  const rec = (result?.recommended as Record<string, unknown> | undefined) ?? null;
+  const paretoObj = (result?.pareto as Record<string, unknown> | undefined) ?? null;
+  const paretoFront = (paretoObj?.pareto_front as Array<Record<string, unknown>> | undefined) ?? [];
+  const recProfileName = paretoObj?.recommended_profile as string | null | undefined;
+  const rec =
+    (recProfileName ? paretoFront.find((s) => s.profile === recProfileName) : undefined) ??
+    paretoFront[0] ??
+    (paretoObj?.baseline as Record<string, unknown> | undefined) ??
+    (result?.recommended as Record<string, unknown> | undefined) ??
+    null;
+
   const schedule = ((rec?.schedule as ScheduledSlot[] | undefined) ??
     (result?.recommended_schedule as ScheduledSlot[] | undefined) ??
     []) as ScheduledSlot[];
-  const scores = (rec?.objectives as Record<string, number> | undefined) ?? null;
-  const validation =
-    (rec?.validation as { feasible?: boolean; issues?: string[] } | undefined) ?? null;
+
+  const explanationsList = (rec?.explanations as Array<Record<string, unknown>> | undefined) ?? [];
+  const explanationByArtist = new Map<string, Record<string, unknown>>();
+  for (const ex of explanationsList) {
+    const key = String(ex.performance_id ?? ex.artist_id ?? '');
+    if (key) explanationByArtist.set(key, ex);
+  }
+
+  const rawObjectives = (rec?.objectives as Record<string, unknown> | undefined) ?? null;
+  const scores: Record<string, number | null> | null = rawObjectives
+    ? {
+        audience_satisfaction:
+          typeof rawObjectives.audience_satisfaction === 'number'
+            ? rawObjectives.audience_satisfaction
+            : null,
+        audience_distribution:
+          typeof rawObjectives.audience_distribution === 'number'
+            ? rawObjectives.audience_distribution
+            : null,
+        artist_exposure:
+          typeof rawObjectives.artist_exposure === 'number' ? rawObjectives.artist_exposure : null,
+        genre_diversity:
+          typeof rawObjectives.genre_diversity === 'number' ? rawObjectives.genre_diversity : null,
+        operational_feasibility:
+          typeof rawObjectives.operational_feasibility === 'number'
+            ? rawObjectives.operational_feasibility
+            : null,
+      }
+    : null;
+
+  const rawVal = (rec?.validation as { is_feasible?: boolean; feasible?: boolean; warnings?: string[] } | undefined) ?? null;
+  const validation = rawVal
+    ? { feasible: rawVal.is_feasible ?? rawVal.feasible ?? false, issues: rawVal.warnings ?? [] }
+    : null;
+
+  const critiqueObj = (result?.critique as Record<string, unknown> | undefined) ?? null;
+  const aiAnalysis = critiqueObj?.ai_analysis as
+    | string
+    | { summary?: string; explanation?: string; text?: string }
+    | undefined;
   const critique =
+    (typeof aiAnalysis === 'string'
+      ? aiAnalysis
+      : aiAnalysis?.summary || aiAnalysis?.explanation || aiAnalysis?.text) ||
+    (typeof critiqueObj?.recommended_alternative === 'string'
+      ? critiqueObj.recommended_alternative
+      : '') ||
+    (Array.isArray(critiqueObj?.identified_problems)
+      ? (critiqueObj.identified_problems as string[]).join('\n')
+      : '') ||
     (result?.strategy_explanation as string | undefined) ||
-    ((result?.ai_critique as { summary?: string } | undefined)?.summary ?? '');
+    '';
 
   const artistMap = new Map<string, WorkspaceArtistRef>(
     lab.researchedArtists.map((a) => [a.id, a])
@@ -687,7 +742,7 @@ export function LineupOptimizerTab({
                       {k.replaceAll('_', ' ')}
                     </div>
                     <div className="mt-0.5 font-mono text-base font-bold text-[#141414]">
-                      {typeof v === 'number' ? `${Math.round(v * 100)}%` : String(v)}
+                      {typeof v === 'number' ? `${Math.round(v * 100)}%` : 'N/A'}
                     </div>
                   </div>
                 ))}
@@ -708,10 +763,27 @@ export function LineupOptimizerTab({
                 </thead>
                 <tbody className="divide-y divide-[#EAEAE4]">
                   {schedule.map((slot, idx) => {
+                    const ex =
+                      explanationByArtist.get(slot.performance_id || '') ??
+                      explanationByArtist.get(slot.artist_id);
                     const st = stageById.get(slot.stage_id);
-                    const cap = slot.stage_capacity ?? st?.cap ?? 0;
-                    const peak = slot.peak_crowd ?? slot.mean_crowd ?? 0;
+                    const cap =
+                      slot.stage_capacity ??
+                      (typeof ex?.stage_capacity === 'number' ? ex.stage_capacity : undefined) ??
+                      st?.cap ??
+                      0;
+                    const peak =
+                      slot.peak_crowd ??
+                      (typeof ex?.peak_crowd === 'number' ? ex.peak_crowd : undefined) ??
+                      slot.mean_crowd ??
+                      (typeof ex?.mean_crowd === 'number' ? ex.mean_crowd : undefined) ??
+                      0;
                     const pct = cap > 0 ? Math.round((peak / cap) * 100) : 0;
+                    const rationale =
+                      slot.rationale ||
+                      (typeof ex?.rationale === 'string' ? ex.rationale : '') ||
+                      (typeof ex?.reason === 'string' ? ex.reason : '') ||
+                      'Optimized for stage capacity & crowd balance.';
                     return (
                       <tr key={idx}>
                         <td className="py-2.5 pr-3 font-semibold text-[#141414]">
@@ -736,9 +808,7 @@ export function LineupOptimizerTab({
                             </span>
                           </div>
                         </td>
-                        <td className="py-2.5 text-[#52524E]">
-                          {slot.rationale || 'Optimized for stage capacity & crowd balance.'}
-                        </td>
+                        <td className="py-2.5 text-[#52524E]">{rationale}</td>
                       </tr>
                     );
                   })}

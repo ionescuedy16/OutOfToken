@@ -29,6 +29,15 @@ class ProviderHttp:
         self.next_request = {}
         self.cooldowns = {}
 
+    def pace(self, key: str, interval: float):
+        """Wait for this key's next request slot. Raise while the key is in cooldown."""
+        with self.locks[key]:
+            now = time.monotonic()
+            if self.cooldowns.get(key, 0) > now:
+                raise ProviderError("Provider is in cooldown")
+            time.sleep(max(0, self.next_request.get(key, 0) - now))
+            self.next_request[key] = time.monotonic() + interval
+
     def fetch(
         self, method: str, url: str, *, key: str, interval=1.1, attempts=3,
         budget=None, max_bytes=1_000_000, allow_missing=False, timeout=8.0,
@@ -37,12 +46,7 @@ class ProviderHttp:
         for attempt in range(attempts):
             if budget:
                 budget.consume()
-            with self.locks[key]:
-                now = time.monotonic()
-                if self.cooldowns.get(key, 0) > now:
-                    raise ProviderError("Provider is in cooldown")
-                time.sleep(max(0, self.next_request.get(key, 0) - now))
-                self.next_request[key] = time.monotonic() + interval
+            self.pace(key, interval)
             try:
                 return self._request(
                     method, url, max_bytes, allow_missing, timeout, params,

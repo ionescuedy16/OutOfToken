@@ -28,7 +28,7 @@ Phase 05 adds a seven-page desktop workspace with a shared venue, forecast draft
 | backend/research_routes.py | Artist and historical ingestion endpoints |
 | backend/models/contracts.py | Canonical shared contracts, including ArtistEvidence and HistoricalEvent |
 | backend/models/research.py | Search, manual input, import, and research API contracts |
-| backend/providers/ | Soundcharts, MusicBrainz, Last.fm, Ticketmaster, manual and demo adapters, HTTP client, public HTML and AI discovery/extraction |
+| backend/providers/ | Soundcharts, MusicBrainz, Last.fm, Ticketmaster, manual and demo adapters, HTTP client, DDGS and optional SearXNG search (search.py), approved-page download with Trafilatura and optional Playwright (website.py), LM Studio client (local_model.py) and grounded extraction (web_research.py) |
 | backend/services/artist_research.py | Identity resolution, enrichment, four parallel research slots, per-key cache control |
 | backend/services/research_store.py | SQLite persistence for cached searches, profiles, permitted pages, manual artists and historical events |
 | backend/services/festival_state.py | Phase 01 festival configuration and atomic JSON writes |
@@ -67,7 +67,7 @@ An alternative calculated against the current lineup can become a preview. Open 
 | backend/services/copilot_tools.py | Validated read-only planning functions, per-turn caches and evidence formatting |
 | backend/providers/copilot_responses.py | Optional server-side model adapter |
 
-Set `OPENAI_API_KEY` and `CROWDOS_COPILOT_MODEL` in the backend process environment to enable OpenAI. `OPENAI_MODEL` is the fallback model name and is also used for permitted artist research discovery. Set `CROWDOS_COPILOT_REASONING_MODEL` to opt into a stronger model for lineup, scheduling and crowd requests, and `CROWDOS_RESEARCH_EXTRACTION_MODEL` for a cheaper structured extraction model. Choose supported models with Responses function calling and structured outputs. The copilot itself exposes no general web search. Its research tool delegates to the existing permitted-provider discovery and shares the artist profile and search caches.
+Set `OPENAI_API_KEY` and `CROWDOS_COPILOT_MODEL` in the backend process environment to enable OpenAI. `OPENAI_MODEL` is the fallback model name. Set `CROWDOS_COPILOT_REASONING_MODEL` to opt into a stronger model for lineup, scheduling and crowd requests. Artist web research no longer uses OpenAI: it searches with DDGS and extracts with a local LM Studio model (see DATA_SOURCES.md). Choose supported models with Responses function calling and structured outputs. The copilot itself exposes no general web search. Its research tool delegates to the existing permitted-provider discovery and shares the artist profile and search caches.
 
 The service allows two concurrent turns. A turn is bounded by five model requests, 900 output tokens per model request, eight planning tool calls, two artist searches, one uncached non-demo research call and one distinct simulation. The service checks a 48-second turn budget before additional work. Individual provider operations retain their existing HTTP timeouts and the research provider retains its own search and source limits. Proposal state is local to the running server and expires on restart.
 

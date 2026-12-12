@@ -12,9 +12,11 @@ from backend.providers.artists import (
     TicketmasterProvider, normalize, observation,
 )
 from backend.providers.http import ProviderError, ProviderHttp
+from backend.providers.local_model import build_local_model
+from backend.providers.search import LANGUAGE_REGIONS, build_search_provider
 from backend.providers.soundcharts import SoundchartsProvider
 from backend.providers.web_research import WebResearchProvider
-from backend.providers.website import PublicWebsiteProvider, SitePolicy
+from backend.providers.website import PlaywrightRenderer, PublicWebsiteProvider, SitePolicy
 from backend.services.research_store import ResearchStore
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -172,7 +174,10 @@ class ArtistResearchService:
                     artist = enriched
                 else:
                     notices.append("Web research found no supported observations on approved pages.")
-            except (ProviderError, ValidationError, AttributeError, KeyError, TypeError, ImportError):
+            except ProviderError as error:
+                # Provider messages are fixed strings without secrets, such as "LM Studio is not reachable".
+                notices.append(f"Web research is temporarily unavailable: {error}")
+            except (ValidationError, AttributeError, KeyError, TypeError, ImportError):
                 notices.append("Web research is temporarily unavailable.")
         return artist, notices
 
@@ -193,8 +198,7 @@ def build_artist_service(store: ResearchStore):
         return ArtistResearchService(
             store, None, LocalDatasetProvider(ROOT / "data" / "artist_demo.json"), ManualInputProvider(store),
         )
-    contact = os.getenv("CROWDOS_RESEARCH_CONTACT", "").strip()
-    http = ProviderHttp(f"CROWDOS/0.2 (Team OutOfToken{'; ' + contact if contact else ''})")
+    http = ProviderHttp(research_user_agent())
     enrichers = []
     soundcharts = build_soundcharts(http)
     lastfm = os.getenv("LASTFM_API_KEY", "").strip()
@@ -203,18 +207,48 @@ def build_artist_service(store: ResearchStore):
     ticketmaster = os.getenv("TICKETMASTER_API_KEY", "").strip()
     if ticketmaster and os.getenv("CROWDOS_TICKETMASTER_APPROVED") == "1":
         enrichers.append(("Ticketmaster", TicketmasterProvider(http, ticketmaster)))
-
-    web = None
-    key, model = os.getenv("OPENAI_API_KEY", "").strip(), os.getenv("OPENAI_MODEL", "").strip()
-    path = os.getenv("CROWDOS_SITE_POLICIES", "").strip()
-    if key and model and path:
-        raw = json.loads((ROOT / path).read_text(encoding="utf-8"))
-        policies = {host.lower(): SitePolicy.model_validate(policy) for host, policy in raw.items()}
-        extraction = os.getenv("CROWDOS_RESEARCH_EXTRACTION_MODEL", "").strip()
-        web = WebResearchProvider(http, PublicWebsiteProvider(http, store, policies), key, model, extraction)
     return ArtistResearchService(
         store, MusicBrainzProvider(http), LocalDatasetProvider(ROOT / "data" / "artist_demo.json"),
-        ManualInputProvider(store), enrichers, web, soundcharts,
+        ManualInputProvider(store), enrichers, build_web_research(http, store), soundcharts,
+    )
+
+
+def research_user_agent():
+    # Publishers such as Wikimedia reject bot traffic without contact details.
+    contact = os.getenv("CROWDOS_RESEARCH_CONTACT", "").strip()
+    return f"CROWDOS/0.2 (Team OutOfToken{'; ' + contact if contact else ''})"
+
+
+def load_site_policies(path):
+    raw = json.loads((ROOT / path).read_text(encoding="utf-8"))
+    return {host.lower(): SitePolicy.model_validate(policy) for host, policy in raw.items()}
+
+
+def build_web_research(http, store):
+    """Build keyless web research: configured search, approved pages, LM Studio extraction.
+
+    Requires CROWDOS_SITE_POLICIES. Search defaults to DDGS with the backends in
+    CROWDOS_DDGS_BACKENDS; extraction defaults to qwen/qwen3.5-4b on LM Studio's
+    loopback server. Invalid configuration raises at startup.
+    """
+    path = os.getenv("CROWDOS_SITE_POLICIES", "").strip()
+    if not path or os.getenv("CROWDOS_WEB_RESEARCH", "1").strip() == "0":
+        return None
+    search = build_search_provider(http, store)
+    model = build_local_model(http)
+    if search is None or model is None:
+        return None
+    renderer = PlaywrightRenderer(http) if os.getenv("CROWDOS_PLAYWRIGHT", "0").strip() == "1" else None
+    website = PublicWebsiteProvider(http, store, load_site_policies(path), renderer)
+    languages = tuple(lang.strip().lower() for lang in os.getenv("CROWDOS_SEARCH_LANGUAGES", "ro,en").split(",") if lang.strip())
+    unsupported = [lang for lang in languages if lang not in LANGUAGE_REGIONS]
+    if unsupported or not languages:
+        raise ValueError(f"CROWDOS_SEARCH_LANGUAGES supports: {', '.join(LANGUAGE_REGIONS)}")
+    return WebResearchProvider(
+        search, website, model, languages=languages,
+        max_queries=int(os.getenv("CROWDOS_SEARCH_MAX_QUERIES", "6")),
+        max_pages=int(os.getenv("CROWDOS_RESEARCH_MAX_PAGES", "4")),
+        page_chars=int(os.getenv("CROWDOS_LOCAL_MODEL_PAGE_CHARS", "3000")),
     )
 
 

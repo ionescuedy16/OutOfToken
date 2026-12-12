@@ -1,9 +1,10 @@
 import json
+import os
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 import httpx
@@ -16,7 +17,13 @@ from backend.providers.soundcharts import SoundchartsProvider
 from backend.models.forecast import FestivalMarket, ForecastSettings
 from backend.services.forecast_evidence import artist_reach, distributions
 from datetime import date
-from backend.providers.web_research import Extraction, WebResearchProvider
+from backend.providers.local_model import LocalModelClient
+from backend.providers.search import (
+    DDGSSearchProvider, SearchHit, SearxngSearchProvider, build_search_provider, research_queries,
+)
+from backend.providers.web_research import (
+    Extraction, PageExtraction, WebResearchProvider, matches_number, supported_period,
+)
 from backend.providers.website import PublicWebsiteProvider, SitePolicy, WebsitePage, public_address, robots_policy
 from backend.services.artist_research import ArtistResearchService, IdentitySelectionRequired, ResearchBusy, ROOT
 from backend.services.history import read_history
@@ -184,6 +191,13 @@ class WebsiteTests(TestCase):
             with self.subTest(url=url), self.assertRaises(ProviderError):
                 provider.approved_url(url)
         self.assertEqual(provider.approved_url("https://example.org/artists/a#chart"), "https://example.org/artists/a")
+        # Romanian diacritics are percent-encoded; encoded ASCII such as dots stays forbidden.
+        encoded = "https://example.org/artists/Subcarpa%C8%9Bi_(forma%C8%9Bie)"
+        self.assertEqual(provider.approved_url("https://example.org/artists/Subcarpați_(formație)"), encoded)
+        self.assertEqual(provider.approved_url("https://example.org/artists/Subcarpa%c8%9bi_(forma%c8%9bie)"), encoded)
+        for url in ("https://example.org/artists/%2e%2e/private", "https://example.org/artists/%C8", "https://example.org/artists/a b"):
+            with self.subTest(url=url), self.assertRaises(ProviderError):
+                provider.approved_url(url)
         records = [
             (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("8.8.8.8", 443)),
             (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 443)),
@@ -216,42 +230,230 @@ class WebsiteTests(TestCase):
         self.assertTrue(all(request.headers["Host"] == "example.org" for request in seen))
         self.assertTrue(all(request.extensions["sni_hostname"] == "example.org" for request in seen))
 
-    def test_responses_discovery_and_extraction_are_bounded_and_grounded(self):
+    def lmstudio(self, extraction, seen, *, models=("qwen/qwen3.5-4b",), field="content"):
+        def handler(request):
+            self.assertEqual(request.url.host, "127.0.0.1")
+            if request.url.path == "/v1/models":
+                return httpx.Response(200, json={"data": [{"id": model} for model in models]})
+            seen.append(json.loads(request.content))
+            message = {"role": "assistant", "content": "", "reasoning_content": ""}
+            message[field] = json.dumps(extraction)
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+        return LocalModelClient(ProviderHttp("CROWDOS-test", httpx.MockTransport(handler)))
+
+    def test_ddgs_discovery_and_local_extraction_are_bounded_and_grounded(self):
         url = "https://example.org/artists/neon"
-        page_text = "Neon Tide reports 42% of streaming listeners are in Romania in 2026."
+        page_text = "Neon Tide are 42% of streaming listeners in Romania in 2026 and played Untold 2025 in Cluj."
         page = WebsitePage(url=url, text=page_text, retrieved_at=datetime.now(UTC), digest="x")
         correct = {
-            "metric": "geographic_audience_share", "value": 42, "unit": "percent",
-            "platform": "Sample Stream", "geographic_scope": "Romanian streaming listeners",
-            "period": "2026", "url": url, "excerpt": page_text, "confidence_explanation": "Reported percentage.",
+            "metric": "geographic_audience_share", "value": 42, "platform": "Sample Stream",
+            "geographic_scope": "Romanian streaming listeners", "period": "2026", "excerpt": page_text,
+        }
+        extraction = {
+            "observations": [correct, {**correct, "value": 43}, {**correct, "excerpt": "Invented 42% figure"}],
+            "labels": [], "appearances": [],
         }
         seen = []
-        def handler(request):
-            seen.append(json.loads(request.content))
-            if len(seen) == 1:
-                return httpx.Response(200, json={"output": [
-                    {"type": "web_search_call", "action": {"sources": [{"url": url}, {"url": url}]}},
-                ]})
-            extracted = {
-                "observations": [correct, {**correct, "value": 43}, {**correct, "url": "https://elsewhere.test/"}],
-                "labels": [], "appearances": [],
-            }
-            return httpx.Response(200, json={"output": [{"type": "message", "content": [
-                {"type": "output_text", "text": json.dumps(extracted)},
-            ]}]})
-        self.assertTrue(Extraction.model_json_schema()["additionalProperties"] is False)
-        http = ProviderHttp("CROWDOS-test", httpx.MockTransport(handler))
-        website = PublicWebsiteProvider(http, self.store, {"example.org": self.policy})
+        model = self.lmstudio(extraction, seen)
+        search = FakeSearch({url: "duckduckgo", "https://unapproved.test/neon": "duckduckgo"})
+        website = PublicWebsiteProvider(None, self.store, {"example.org": self.policy})
         artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
-        with patch.object(website, "download", return_value=page) as download, patch("backend.providers.http.time.sleep"):
-            self.assertTrue(WebResearchProvider(http, website, "secret", "configured-model").enrich(artist))
-        download.assert_called_once()
-        self.assertEqual(seen[0]["max_tool_calls"], 4)
-        self.assertNotIn("tools", seen[1])
-        self.assertTrue(seen[1]["text"]["format"]["strict"])
+        provider = WebResearchProvider(search, website, model, max_queries=4)
+        with patch.object(website, "download", return_value=page) as download:
+            self.assertTrue(provider.enrich(artist))
+            # A second run reuses the cached extraction instead of calling the model again.
+            self.assertTrue(provider.enrich(artist.model_copy(deep=True)))
+        download.assert_called()
+        self.assertEqual({call.args[0] for call in download.call_args_list}, {url})
+        self.assertEqual(len(search.queries), 8)  # Four planned queries per run.
+        self.assertEqual({language for _, language in search.queries}, {"ro", "en"})
+        self.assertEqual(len(seen), 1)
+        body = seen[0]
+        self.assertTrue(body["response_format"]["json_schema"]["strict"])
+        self.assertEqual((body["temperature"], body["reasoning_effort"], body["max_tokens"]), (0, "none", 900))
+        self.assertNotIn("url", json.dumps(body["response_format"]["json_schema"]["schema"]["$defs"]["PageObservation"]))
         added = [item for key, item in artist.metrics.items() if key.startswith("web_")]
         self.assertEqual([item.value for item in added], [42])
         self.assertEqual(added[0].status, DataStatus.ESTIMATED)
+        self.assertEqual(str(added[0].source.url), url)
+        self.assertIn("ddgs/duckduckgo", added[0].source.label)
+        self.assertTrue(Extraction.model_json_schema()["additionalProperties"] is False)
+
+    def test_missing_lmstudio_model_stops_before_search(self):
+        search = FakeSearch({})
+        model = self.lmstudio({}, [], models=("some/other-model",))
+        website = PublicWebsiteProvider(None, self.store, {"example.org": self.policy})
+        artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
+        with self.assertRaisesRegex(ProviderError, "does not list"):
+            WebResearchProvider(search, website, model).enrich(artist)
+        self.assertEqual(search.queries, [])
+        unreachable = LocalModelClient(ProviderHttp("CROWDOS-test", httpx.MockTransport(
+            lambda request: (_ for _ in ()).throw(httpx.ConnectError("refused")),
+        )))
+        with patch("backend.providers.http.time.sleep"), self.assertRaisesRegex(ProviderError, "not reachable"):
+            unreachable.ensure_ready()
+        with self.assertRaises(ValueError):
+            LocalModelClient(None, base_url="http://192.168.1.10:1234/v1")
+
+    def test_reasoning_channel_fallback_and_incomplete_results_stay_unavailable(self):
+        model = self.lmstudio({"observations": [], "labels": [], "appearances": []}, [], field="reasoning_content")
+        result = model.complete_json("rules", "{}", PageExtraction, name="artist_evidence")
+        self.assertEqual(result.observations, [])
+        url = "https://example.org/artists/neon"
+        page = WebsitePage(url=url, text="Subcarpați au cântat la festival.", retrieved_at=datetime.now(UTC), digest="y")
+        website = PublicWebsiteProvider(None, self.store, {"example.org": self.policy})
+        artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
+        artist.name = "Subcarpati"
+        service = ArtistResearchService(
+            self.store, None, LocalDatasetProvider(ROOT / "data" / "artist_demo.json"), ManualInputProvider(self.store),
+        )
+        with patch.object(website, "download", return_value=page):
+            self.assertFalse(WebResearchProvider(FakeSearch({url: "wikipedia"}), website, model).enrich(artist))
+        service._fill_missing(artist)
+        self.assertFalse([key for key in artist.metrics if key.startswith("web_")])
+        # Missing evidence is reported as unavailable, never filled with a guess.
+        self.assertIsNone(artist.metrics["venue_capacity"].value)
+        self.assertEqual(artist.metrics["venue_capacity"].status, DataStatus.UNAVAILABLE)
+
+    def test_romanian_and_english_number_notation(self):
+        self.assertTrue(matches_number(1350000, "1.350.000 de ascultători lunari"))
+        self.assertTrue(matches_number(1350000, "1,350,000 monthly listeners"))
+        self.assertTrue(matches_number(42.5, "42,5% dintre ascultători"))
+        self.assertTrue(matches_number(42.5, "42.5% of listeners"))
+        self.assertTrue(matches_number(12000, "12 000 de spectatori"))
+        self.assertFalse(matches_number(1350000, "1,35 milioane de ascultători"))
+        self.assertFalse(matches_number(42, "420 people in 2042"))
+        # A period the excerpt does not state is not carried over from elsewhere on the page.
+        self.assertEqual(supported_period("2024-08-03", "Concertul a avut 4.500 de spectatori."), "Not stated in excerpt")
+        self.assertEqual(supported_period("2024", "În 2024 concertul a avut 4.500 de spectatori."), "2024")
+        self.assertEqual(supported_period("august 2024", "Pe 3 august 2024 au fost 4.500 de spectatori."), "august 2024")
+
+    def test_trafilatura_extracts_main_text_with_bs4_fallback(self):
+        article = "<p>" + "Subcarpați au susținut un concert la festivalul Untold din Cluj-Napoca. " * 6 + "</p>"
+        html = f"<html><body><nav>Meniu Acasă</nav><article>{article}</article><footer>Contact</footer></body></html>"
+        text = PublicWebsiteProvider.extract_text(html, "https://example.org/artists/a")
+        self.assertIn("Subcarpați au susținut", text)
+        self.assertNotIn("Meniu", text)
+        self.assertEqual(PublicWebsiteProvider.extract_text("<main>Neon Tide</main>"), "Neon Tide")
+
+
+class FakeSearch:
+    def __init__(self, results):
+        self.results = results
+        self.queries = []
+
+    def search(self, query, *, language="en", max_results=None):
+        self.queries.append((query, language))
+        return [SearchHit(
+            url=url, title="t", snippet="s", provider="ddgs", backend=backend, query=query,
+            language=language, rank=rank, retrieved_at=datetime.now(UTC),
+        ) for rank, (url, backend) in enumerate(self.results.items(), start=1)]
+
+
+class FakeDDGS:
+    def __init__(self, outcomes):
+        self.outcomes = outcomes
+        self.calls = []
+
+    def text(self, query, **options):
+        self.calls.append((query, options))
+        outcome = self.outcomes[options["backend"]]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class DDGSProviderTests(TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.store = ResearchStore(Path(temporary.name) / "research.sqlite3")
+
+    def test_only_explicit_backends_are_permitted(self):
+        for backends in (("auto",), ("all",), ("duckduckgo", "not-an-engine"), ()):
+            with self.subTest(backends=backends), self.assertRaises(ValueError):
+                DDGSSearchProvider(self.store, backends)
+        self.assertEqual(DDGSSearchProvider(self.store, ("DuckDuckGo", " wikipedia ")).backends,
+                         ("duckduckgo", "wikipedia"))
+
+    def test_results_keep_provenance_cache_and_back_off(self):
+        from ddgs.exceptions import RatelimitException
+        fake = FakeDDGS({
+            "duckduckgo": RatelimitException("202 Ratelimit"),
+            "wikipedia": [
+                {"title": "Subcarpați", "href": "https://ro.wikipedia.org/wiki/Subcarpați_(formație)#Istorie", "body": "Trupă"},
+                {"title": "Redirect", "href": "/go/v1/tracking", "body": ""},
+                {"title": "Script", "href": "javascript:alert(1)", "body": ""},
+            ],
+        })
+        provider = DDGSSearchProvider(self.store, ("duckduckgo", "wikipedia"), interval=0, client=fake)
+        hits = provider.search("Subcarpați trupă", language="ro")
+        self.assertEqual([hit.url for hit in hits], ["https://ro.wikipedia.org/wiki/Subcarpați_(formație)"])
+        hit = hits[0]
+        self.assertEqual((hit.provider, hit.backend, hit.language, hit.rank), ("ddgs", "wikipedia", "ro", 1))
+        self.assertEqual(fake.calls[0][1]["region"], "ro-ro")
+        self.assertTrue(all(options["backend"] in {"duckduckgo", "wikipedia"} for _, options in fake.calls))
+        # The rate-limited backend cools down; the cached query makes no new calls.
+        calls = len(fake.calls)
+        self.assertEqual(provider.search("Subcarpați trupă", language="ro"), hits)
+        self.assertEqual(len(fake.calls), calls)
+        provider.search("Subcarpati band", language="en")
+        self.assertEqual([options["backend"] for _, options in fake.calls[calls:]], ["wikipedia"])
+        self.assertEqual(fake.calls[-1][1]["region"], "us-en")
+        with self.assertRaises(ProviderError):
+            provider.search("x", language="de")
+
+    def test_all_backends_failing_is_a_provider_error(self):
+        from ddgs.exceptions import TimeoutException
+        fake = FakeDDGS({"duckduckgo": TimeoutException("slow"), "wikipedia": ValueError("parser broke")})
+        provider = DDGSSearchProvider(self.store, ("duckduckgo", "wikipedia"), interval=0, client=fake)
+        with self.assertRaisesRegex(ProviderError, "unavailable"):
+            provider.search("Neon Tide", language="en")
+
+    def test_bilingual_query_plan(self):
+        artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
+        queries = research_queries(artist, ("ro", "en"), ("example.org",), limit=6)
+        self.assertEqual(queries[0], ('"Neon Tide" site:example.org', "ro"))
+        self.assertEqual({language for _, language in queries}, {"ro", "en"})
+        self.assertTrue(any("România" in query for query, _ in queries))
+        self.assertEqual(len(queries), 6)
+        self.assertTrue(all(language == "en" for _, language in research_queries(artist, ("en",), (), 8)))
+
+    def test_searxng_is_optional_and_engine_restricted(self):
+        def handler(request):
+            self.assertEqual(request.url.params["format"], "json")
+            self.assertEqual(request.url.params["engines"], "wikipedia")
+            return httpx.Response(200, json={"results": [
+                {"url": "https://en.wikipedia.org/wiki/Neon", "title": "Neon", "content": "x", "engine": "wikipedia"},
+                {"url": "https://other.test/", "title": "Other", "content": "y", "engine": "google"},
+            ]})
+        http = ProviderHttp("CROWDOS-test", httpx.MockTransport(handler))
+        provider = SearxngSearchProvider(http, self.store, "http://127.0.0.1:8888", ("wikipedia",))
+        self.assertEqual([hit.backend for hit in provider.search("Neon Tide")], ["wikipedia"])
+        with self.assertRaises(ValueError):
+            SearxngSearchProvider(http, self.store, "http://127.0.0.1:8888", ())
+        with patch.dict("os.environ", {"CROWDOS_SEARCH_PROVIDER": "none"}):
+            self.assertIsNone(build_search_provider(http, self.store))
+        with patch.dict("os.environ", {"CROWDOS_SEARCH_PROVIDER": "ddgs", "CROWDOS_DDGS_BACKENDS": "auto"}), \
+                self.assertRaises(ValueError):
+            build_search_provider(http, self.store)
+
+
+@skipUnless(os.getenv("CROWDOS_LIVE_SEARCH") == "1", "Set CROWDOS_LIVE_SEARCH=1 to query live DDGS backends")
+class LiveDDGSTests(TestCase):
+    """Live search only. Needs network access, not LM Studio."""
+
+    def test_live_romanian_and_english_search(self):
+        with TemporaryDirectory() as folder:
+            store = ResearchStore(Path(folder) / "research.sqlite3")
+            backends = tuple(os.getenv("CROWDOS_DDGS_BACKENDS", "duckduckgo,wikipedia").split(","))
+            provider = DDGSSearchProvider(store, backends)
+            for query, language in (("Subcarpați", "ro"), ("Travis Scott", "en")):
+                with self.subTest(language=language):
+                    hits = provider.search(query, language=language, max_results=5)
+                    self.assertTrue(hits, f"No live results for {query}")
+                    self.assertTrue(all(hit.url.startswith(("https://", "http://")) for hit in hits))
+                    self.assertTrue(all(hit.backend in provider.backends for hit in hits))
 
 
 SC_UUID = "11111111-2222-3333-4444-555555555555"

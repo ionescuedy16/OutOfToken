@@ -1,0 +1,457 @@
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { reviewCanvasGate } from './server/canvasGateReview';
+import {
+  listCanvasGateWorkflows,
+  readHybridInput,
+  readIdeaGateInput,
+  readReplayInput,
+  readValidateInput,
+  replayCanvasGate,
+  runHybridPipeline,
+  runIdeaGate,
+  validateCanvasGate,
+} from './server/ideaGate';
+
+const BUNDLE_FIELDS = {
+  title: { type: 'string' },
+  summary: { type: 'string' },
+  publicDescription: { type: 'string' },
+  feasibilityScore: { type: 'number' },
+  effort: { type: 'string', enum: ['S', 'M', 'L'] },
+};
+function evaluationAction(action: string, fields: Record<string, object>) {
+  const properties = {
+    action: { const: action },
+    ...fields,
+    aiReasoning: { type: 'string' },
+  };
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
+
+const EVALUATION_SCHEMA = {
+  oneOf: [
+    evaluationAction('merge_existing', {
+      targetBundleId: { type: 'string' },
+      updatedTitle: BUNDLE_FIELDS.title,
+      updatedSummary: BUNDLE_FIELDS.summary,
+      updatedPublicDescription: BUNDLE_FIELDS.publicDescription,
+      updatedFeasibilityScore: BUNDLE_FIELDS.feasibilityScore,
+      updatedEffort: BUNDLE_FIELDS.effort,
+    }),
+    evaluationAction('create_bundle', {
+      matchedPendingIdeaIds: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      newBundle: {
+        type: 'object',
+        properties: BUNDLE_FIELDS,
+        required: Object.keys(BUNDLE_FIELDS),
+        additionalProperties: false,
+      },
+    }),
+    evaluationAction('pending', { feasibilityScore: BUNDLE_FIELDS.feasibilityScore }),
+    evaluationAction('rejected', { feasibilityScore: BUNDLE_FIELDS.feasibilityScore }),
+  ],
+};
+
+function readJsonBody(req: IncomingMessage, maxLength = Infinity): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      if (raw.length <= maxLength) raw += chunk;
+    });
+    req.on('end', () => {
+      try {
+        if (raw.length > maxLength) throw new Error('Request is too large');
+        resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(payload));
+}
+
+async function callLLM(
+  systemPrompt: string,
+  userPrompt: string,
+  lmStudioModel: string,
+  openaiKey: string,
+  geminiKey: string,
+  options: { schema?: object } = {}
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), lmStudioModel ? 60000 : 14000);
+
+  try {
+    if (lmStudioModel || openaiKey) {
+      const url = lmStudioModel
+        ? 'http://127.0.0.1:1234/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions';
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(!lmStudioModel && { Authorization: `Bearer ${openaiKey}` }),
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: lmStudioModel || 'gpt-4o-mini',
+          temperature: 0.3,
+          response_format: lmStudioModel
+            ? {
+                type: 'json_schema',
+                json_schema: {
+                  name: 'bundleforge_response',
+                  schema: options.schema ?? { type: 'object', additionalProperties: true },
+                },
+              }
+            : { type: 'json_object' },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (!response.ok) {
+        const service = lmStudioModel ? 'LM Studio' : 'OpenAI';
+        throw new Error(`${service} API error: ${response.status}`);
+      }
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = data.choices?.[0]?.message?.content;
+      if (!text) throw new Error('Empty OpenAI response');
+      return JSON.parse(text);
+    }
+
+    if (geminiKey) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`Gemini API error: ${response.status}`);
+      }
+      const data = (await response.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new Error('Empty Gemini response');
+      return JSON.parse(text);
+    }
+
+    throw new Error('No API key configured');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
+  const lmStudioModel = env.LM_STUDIO_MODEL || process.env.LM_STUDIO_MODEL || '';
+  const openaiKey = env.OPENAI_API_KEY || process.env.OPENAI_API_KEY || '';
+  const geminiKey = env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
+  const provider = lmStudioModel ? 'lmstudio' : openaiKey ? 'openai' : geminiKey ? 'gemini' : 'simulator';
+  const canvasGateRepo = env.CANVASGATE_REPO_PATH || process.env.CANVASGATE_REPO_PATH;
+  const canvasGateModel = env.CANVASGATE_CODEX_MODEL || process.env.CANVASGATE_CODEX_MODEL;
+  const codexExecutable = env.CANVASGATE_CODEX_BIN || process.env.CANVASGATE_CODEX_BIN;
+  const canvasGatePython = env.CANVASGATE_PYTHON || process.env.CANVASGATE_PYTHON || 'python';
+  let reviewInProgress = false;
+
+  return {
+    name: 'bundleforge-api',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url?.startsWith('/api/ai/')) return next();
+
+        if (req.url === '/api/ai/status' && req.method === 'GET') {
+          return sendJson(res, 200, {
+            mode: provider === 'simulator' ? 'simulator' : 'live',
+            provider,
+          });
+        }
+
+        if (req.url === '/api/ai/canvasgate-review' && req.method === 'POST') {
+          const host = req.headers.host ?? '';
+          const origin = req.headers.origin;
+          if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+              (origin && origin !== `http://${host}` && origin !== `https://${host}`)) {
+            return sendJson(res, 403, { error: 'CanvasGate reviews are available from the local BundleForge app.' });
+          }
+          if (!req.headers['content-type']?.startsWith('application/json')) {
+            return sendJson(res, 415, { error: 'Expected a JSON request.' });
+          }
+          if (reviewInProgress) {
+            return sendJson(res, 409, { error: 'A CanvasGate review is already running. Try again when it finishes.' });
+          }
+          let body: Record<string, unknown>;
+          try {
+            body = await readJsonBody(req, 12_000);
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid review request.' });
+          }
+          if (typeof body?.title !== 'string' || typeof body.summary !== 'string' ||
+              !body.title.trim() || !body.summary.trim() || body.title.length > 200 || body.summary.length > 5000) {
+            return sendJson(res, 400, { error: 'Provide a title and an idea or bundle summary of at most 5,000 characters.' });
+          }
+          if (reviewInProgress) {
+            return sendJson(res, 409, { error: 'A CanvasGate review is already running. Try again when it finishes.' });
+          }
+          reviewInProgress = true;
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          res.once('close', onClose);
+          try {
+            const result = await reviewCanvasGate({ title: body.title, summary: body.summary }, {
+              repoPath: canvasGateRepo, model: canvasGateModel, executable: codexExecutable,
+              signal: controller.signal,
+            });
+            if (!res.destroyed) return sendJson(res, 200, { result });
+          } catch (error) {
+            if (!res.destroyed) {
+              return sendJson(res, 502, {
+                error: error instanceof Error ? error.message : 'CanvasGate review failed.',
+              });
+            }
+          } finally {
+            reviewInProgress = false;
+            res.removeListener('close', onClose);
+          }
+          return;
+        }
+
+        if (req.url === '/api/ai/idea-gate' && req.method === 'POST') {
+          const host = req.headers.host ?? '';
+          const origin = req.headers.origin;
+          if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+              (origin && origin !== `http://${host}` && origin !== `https://${host}`)) {
+            return sendJson(res, 403, { error: 'The CanvasGate workflow is available in local BundleForge.' });
+          }
+          if (!req.headers['content-type']?.startsWith('application/json')) {
+            return sendJson(res, 415, { error: 'Expected a JSON request.' });
+          }
+          let input;
+          try {
+            input = readIdeaGateInput(await readJsonBody(req, 24_000));
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid CanvasGate input.' });
+          }
+          if (!input) return sendJson(res, 400, { error: 'Provide an idea and review facts.' });
+
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          res.once('close', onClose);
+          try {
+            const result = await runIdeaGate(input, canvasGatePython, controller.signal);
+            if (!res.destroyed) return sendJson(res, 200, { result });
+          } catch (error) {
+            if (!res.destroyed) {
+              return sendJson(res, 502, {
+                error: error instanceof Error ? error.message : 'CanvasGate failed.',
+              });
+            }
+          } finally {
+            res.removeListener('close', onClose);
+          }
+          return;
+        }
+
+        if (req.url === '/api/ai/canvasgate-canvases' && req.method === 'GET') {
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          res.once('close', onClose);
+          try {
+            const result = await listCanvasGateWorkflows(canvasGatePython, controller.signal);
+            if (!res.destroyed) return sendJson(res, 200, result);
+          } catch (error) {
+            if (!res.destroyed) {
+              return sendJson(res, 502, {
+                error: error instanceof Error ? error.message : 'Could not list CanvasGate workflows.',
+              });
+            }
+          } finally {
+            res.removeListener('close', onClose);
+          }
+          return;
+        }
+
+        if (req.url === '/api/ai/idea-gate/validate' && req.method === 'POST') {
+          const host = req.headers.host ?? '';
+          const origin = req.headers.origin;
+          if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+              (origin && origin !== `http://${host}` && origin !== `https://${host}`)) {
+            return sendJson(res, 403, { error: 'CanvasGate validation is available in local BundleForge.' });
+          }
+          let input;
+          try {
+            input = readValidateInput(await readJsonBody(req, 4_000));
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid validate request.' });
+          }
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          res.once('close', onClose);
+          try {
+            const result = await validateCanvasGate(input, canvasGatePython, controller.signal);
+            if (!res.destroyed) return sendJson(res, 200, { result });
+          } catch (error) {
+            if (!res.destroyed) {
+              return sendJson(res, 502, {
+                error: error instanceof Error ? error.message : 'CanvasGate validation failed.',
+              });
+            }
+          } finally {
+            res.removeListener('close', onClose);
+          }
+          return;
+        }
+
+        if (req.url === '/api/ai/idea-gate/replay' && req.method === 'POST') {
+          const host = req.headers.host ?? '';
+          const origin = req.headers.origin;
+          if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+              (origin && origin !== `http://${host}` && origin !== `https://${host}`)) {
+            return sendJson(res, 403, { error: 'CanvasGate replay is available in local BundleForge.' });
+          }
+          let input;
+          try {
+            input = readReplayInput(await readJsonBody(req, 4_000));
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid replay request.' });
+          }
+          if (!input) return sendJson(res, 400, { error: 'Provide a valid CanvasGate runId.' });
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          res.once('close', onClose);
+          try {
+            const result = await replayCanvasGate(input, canvasGatePython, controller.signal);
+            if (!res.destroyed) return sendJson(res, 200, { result });
+          } catch (error) {
+            if (!res.destroyed) {
+              return sendJson(res, 502, {
+                error: error instanceof Error ? error.message : 'CanvasGate replay failed.',
+              });
+            }
+          } finally {
+            res.removeListener('close', onClose);
+          }
+          return;
+        }
+
+        if (req.url === '/api/ai/hybrid-pipeline' && req.method === 'POST') {
+          const host = req.headers.host ?? '';
+          const origin = req.headers.origin;
+          if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+              (origin && origin !== `http://${host}` && origin !== `https://${host}`)) {
+            return sendJson(res, 403, { error: 'Hybrid CanvasGate pipeline is available in local BundleForge.' });
+          }
+          let input;
+          try {
+            input = readHybridInput(await readJsonBody(req, 16_000));
+          } catch {
+            return sendJson(res, 400, { error: 'Invalid hybrid pipeline request.' });
+          }
+          if (!input) return sendJson(res, 400, { error: 'Provide an idea to run in the hybrid pipeline.' });
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          res.once('close', onClose);
+          try {
+            const result = await runHybridPipeline(
+              input,
+              canvasGatePython,
+              lmStudioModel || 'google/gemma-4-e4b',
+              controller.signal,
+            );
+            if (!res.destroyed) return sendJson(res, 200, { result });
+          } catch (error) {
+            if (!res.destroyed) {
+              return sendJson(res, 502, {
+                error: error instanceof Error ? error.message : 'Hybrid CanvasGate pipeline failed.',
+              });
+            }
+          } finally {
+            res.removeListener('close', onClose);
+          }
+          return;
+        }
+
+        if (req.url === '/api/ai/evaluate' && req.method === 'POST') {
+          if (provider === 'simulator') {
+            return sendJson(res, 200, { fallback: true });
+          }
+          try {
+            const body = await readJsonBody(req);
+            const systemPrompt = `You are BundleForge's AI Product Architect and Synthesizer.
+Given a company's domain, tech stack, existing bundles, pending raw ideas, and a newly submitted raw idea, decide ONE action. Always include your decision as the top-level "action" field:
+1. "merge_existing": The new idea semantically overlaps or complements an existing bundle. Return targetBundleId, updatedTitle, updatedSummary, updatedPublicDescription, updatedFeasibilityScore (0-10), updatedEffort ("S"|"M"|"L"), and aiReasoning.
+2. "create_bundle": The new idea complements one or more pending unbundled ideas. Return matchedPendingIdeaIds with at least one exact ID from pendingIdeas, newBundle with title, summary, publicDescription, feasibilityScore (0-10) and effort ("S"|"M"|"L"), and aiReasoning.
+3. "pending": The idea is valid and feasible (score >= 5.5) but doesn't overlap existing bundles or pending ideas yet. Return feasibilityScore and aiReasoning.
+4. "rejected": The idea is low-impact noise, cosmetic bike-shedding, or infeasible (score < 5.5). Return feasibilityScore and aiReasoning.
+
+Return only the fields listed for your chosen action, as valid JSON.`;
+            const result = await callLLM(
+              systemPrompt, JSON.stringify(body), lmStudioModel, openaiKey, geminiKey, { schema: EVALUATION_SCHEMA }
+            );
+            return sendJson(res, 200, { fallback: false, provider, result });
+          } catch (error) {
+            return sendJson(res, 200, {
+              fallback: true,
+              error: error instanceof Error ? error.message : 'LLM call failed',
+            });
+          }
+        }
+
+        if (req.url === '/api/ai/coach' && req.method === 'POST') {
+          if (provider === 'simulator') {
+            return sendJson(res, 200, { fallback: true });
+          }
+          try {
+            const body = await readJsonBody(req);
+            const systemPrompt = `You are BundleForge's friendly AI Idea Coach.
+A community user typed a rough or short feature idea. Improve it into a clear, actionable 1-sentence feature request tailored to the company's domain, and ask 1 short clarifying question.
+Return ONLY valid JSON:
+{
+  "polishedIdea": string,
+  "clarifyingQuestion": string,
+  "qualityTip": string
+}`;
+            const result = await callLLM(systemPrompt, JSON.stringify(body), lmStudioModel, openaiKey, geminiKey);
+            return sendJson(res, 200, { fallback: false, provider, result });
+          } catch (error) {
+            return sendJson(res, 200, {
+              fallback: true,
+              error: error instanceof Error ? error.message : 'LLM call failed',
+            });
+          }
+        }
+
+        next();
+      });
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  return {
+    plugins: [react(), tailwindcss(), bundleForgeApiPlugin(env)],
+    server: { watch: { ignored: ['**/.bundleforge/**', '**/.intake-*/**'] } },
+  };
+});

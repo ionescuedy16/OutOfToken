@@ -1,0 +1,700 @@
+{
+  "nodes": [
+    {
+      "id": "idea",
+      "type": "file",
+      "file": "input/idea.md",
+      "x": 0,
+      "y": 15,
+      "width": 270,
+      "height": 155
+    },
+    {
+      "id": "schema",
+      "type": "text",
+      "text": "GATE: YAML_EQ:schema_version=1",
+      "x": 315,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "in_scope_violated",
+      "type": "text",
+      "text": "GATE: YAML_EQ:in_scope=false",
+      "x": 620,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "in_scope_verified",
+      "type": "text",
+      "text": "GATE: YAML_EQ:in_scope=true",
+      "x": 920,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "has_impact_violated",
+      "type": "text",
+      "text": "GATE: YAML_EQ:has_impact=false",
+      "x": 1240,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "has_impact_verified",
+      "type": "text",
+      "text": "GATE: YAML_EQ:has_impact=true",
+      "x": 1540,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "feasible_violated",
+      "type": "text",
+      "text": "GATE: YAML_EQ:feasible=false",
+      "x": 1860,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "feasible_verified",
+      "type": "text",
+      "text": "GATE: YAML_EQ:feasible=true",
+      "x": 2160,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "duplicate_confirmed",
+      "type": "text",
+      "text": "GATE: YAML_EQ:duplicate_confirmed=true",
+      "x": 2480,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "duplicate_cleared",
+      "type": "text",
+      "text": "GATE: YAML_EQ:duplicate_confirmed=false",
+      "x": 2780,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "relationship_existing",
+      "type": "text",
+      "text": "GATE: YAML_EQ:relationship=existing_bundle",
+      "x": 3100,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "relationship_pending",
+      "type": "text",
+      "text": "GATE: YAML_EQ:relationship=pending_ideas",
+      "x": 3100,
+      "y": 230,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "relationship_standalone",
+      "type": "text",
+      "text": "GATE: YAML_EQ:relationship=standalone",
+      "x": 3100,
+      "y": 445,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "existing_match_verified",
+      "type": "text",
+      "text": "GATE: YAML_EQ:match_verified=true",
+      "x": 3400,
+      "y": 15,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "pending_match_verified",
+      "type": "text",
+      "text": "GATE: YAML_EQ:match_verified=true",
+      "x": 3400,
+      "y": 230,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "bundleforge_context",
+      "type": "file",
+      "file": "context/BibleChat.md",
+      "x": 4270,
+      "y": -670,
+      "width": 270,
+      "height": 155
+    },
+    {
+      "id": "needs_input_route",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 3750,
+      "y": -440,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "needs_input_context",
+      "type": "text",
+      "text": "JOIN: ALL",
+      "x": 4270,
+      "y": -440,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "needs_input",
+      "type": "text",
+      "text": "OUTPUT: needs_input",
+      "x": 4570,
+      "y": -440,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "merge_existing_route",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 3750,
+      "y": -240,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "merge_existing_context",
+      "type": "text",
+      "text": "JOIN: ALL",
+      "x": 4270,
+      "y": -240,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "merge_existing",
+      "type": "text",
+      "text": "OUTPUT: merge_existing",
+      "x": 4570,
+      "y": -240,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "create_bundle_route",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 3750,
+      "y": -40,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "create_bundle_context",
+      "type": "text",
+      "text": "JOIN: ALL",
+      "x": 4270,
+      "y": -40,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "create_bundle",
+      "type": "text",
+      "text": "OUTPUT: create_bundle",
+      "x": 4570,
+      "y": -40,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "pending_route",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 3750,
+      "y": 160,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "pending_context",
+      "type": "text",
+      "text": "JOIN: ALL",
+      "x": 4270,
+      "y": 160,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "pending",
+      "type": "text",
+      "text": "OUTPUT: pending",
+      "x": 4570,
+      "y": 160,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "duplicate_route",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 3750,
+      "y": 360,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "duplicate_context",
+      "type": "text",
+      "text": "JOIN: ALL",
+      "x": 4270,
+      "y": 360,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "duplicate",
+      "type": "text",
+      "text": "OUTPUT: duplicate",
+      "x": 4570,
+      "y": 360,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "rejected_route",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 3750,
+      "y": 560,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "rejected_context",
+      "type": "text",
+      "text": "JOIN: ALL",
+      "x": 4270,
+      "y": 560,
+      "width": 250,
+      "height": 104
+    },
+    {
+      "id": "rejected",
+      "type": "text",
+      "text": "OUTPUT: rejected",
+      "x": 4570,
+      "y": 560,
+      "width": 250,
+      "height": 104
+    }
+  ],
+  "edges": [
+    {
+      "id": "idea--next--schema",
+      "fromNode": "idea",
+      "fromSide": "right",
+      "toNode": "schema",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "schema--false--needs_input_route",
+      "fromNode": "schema",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "schema--true--in_scope_violated",
+      "fromNode": "schema",
+      "fromSide": "right",
+      "toNode": "in_scope_violated",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "in_scope_violated--true--rejected_route",
+      "fromNode": "in_scope_violated",
+      "fromSide": "bottom",
+      "toNode": "rejected_route",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "in_scope_violated--false--in_scope_verified",
+      "fromNode": "in_scope_violated",
+      "fromSide": "right",
+      "toNode": "in_scope_verified",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "in_scope_verified--false--needs_input_route",
+      "fromNode": "in_scope_verified",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "in_scope_verified--true--has_impact_violated",
+      "fromNode": "in_scope_verified",
+      "fromSide": "right",
+      "toNode": "has_impact_violated",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "has_impact_violated--true--rejected_route",
+      "fromNode": "has_impact_violated",
+      "fromSide": "bottom",
+      "toNode": "rejected_route",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "has_impact_violated--false--has_impact_verified",
+      "fromNode": "has_impact_violated",
+      "fromSide": "right",
+      "toNode": "has_impact_verified",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "has_impact_verified--false--needs_input_route",
+      "fromNode": "has_impact_verified",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "has_impact_verified--true--feasible_violated",
+      "fromNode": "has_impact_verified",
+      "fromSide": "right",
+      "toNode": "feasible_violated",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "feasible_violated--true--rejected_route",
+      "fromNode": "feasible_violated",
+      "fromSide": "bottom",
+      "toNode": "rejected_route",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "feasible_violated--false--feasible_verified",
+      "fromNode": "feasible_violated",
+      "fromSide": "right",
+      "toNode": "feasible_verified",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "feasible_verified--false--needs_input_route",
+      "fromNode": "feasible_verified",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "feasible_verified--true--duplicate_confirmed",
+      "fromNode": "feasible_verified",
+      "fromSide": "right",
+      "toNode": "duplicate_confirmed",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "duplicate_confirmed--true--duplicate_route",
+      "fromNode": "duplicate_confirmed",
+      "fromSide": "bottom",
+      "toNode": "duplicate_route",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "duplicate_confirmed--false--duplicate_cleared",
+      "fromNode": "duplicate_confirmed",
+      "fromSide": "right",
+      "toNode": "duplicate_cleared",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "duplicate_cleared--false--needs_input_route",
+      "fromNode": "duplicate_cleared",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "duplicate_cleared--true--relationship_existing",
+      "fromNode": "duplicate_cleared",
+      "fromSide": "right",
+      "toNode": "relationship_existing",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "relationship_existing--false--relationship_pending",
+      "fromNode": "relationship_existing",
+      "fromSide": "bottom",
+      "toNode": "relationship_pending",
+      "toSide": "top",
+      "label": "false"
+    },
+    {
+      "id": "relationship_pending--false--relationship_standalone",
+      "fromNode": "relationship_pending",
+      "fromSide": "bottom",
+      "toNode": "relationship_standalone",
+      "toSide": "top",
+      "label": "false"
+    },
+    {
+      "id": "relationship_standalone--false--needs_input_route",
+      "fromNode": "relationship_standalone",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "relationship_standalone--true--pending_route",
+      "fromNode": "relationship_standalone",
+      "fromSide": "right",
+      "toNode": "pending_route",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "relationship_existing--true--existing_match_verified",
+      "fromNode": "relationship_existing",
+      "fromSide": "right",
+      "toNode": "existing_match_verified",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "relationship_pending--true--pending_match_verified",
+      "fromNode": "relationship_pending",
+      "fromSide": "right",
+      "toNode": "pending_match_verified",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "existing_match_verified--true--merge_existing_route",
+      "fromNode": "existing_match_verified",
+      "fromSide": "right",
+      "toNode": "merge_existing_route",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "pending_match_verified--true--create_bundle_route",
+      "fromNode": "pending_match_verified",
+      "fromSide": "right",
+      "toNode": "create_bundle_route",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "existing_match_verified--false--needs_input_route",
+      "fromNode": "existing_match_verified",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "pending_match_verified--false--needs_input_route",
+      "fromNode": "pending_match_verified",
+      "fromSide": "top",
+      "toNode": "needs_input_route",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "needs_input_route--next--needs_input_context",
+      "fromNode": "needs_input_route",
+      "fromSide": "right",
+      "toNode": "needs_input_context",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "bundleforge_context--next--needs_input_context",
+      "fromNode": "bundleforge_context",
+      "fromSide": "bottom",
+      "toNode": "needs_input_context",
+      "toSide": "top",
+      "label": ""
+    },
+    {
+      "id": "needs_input_context--next--needs_input",
+      "fromNode": "needs_input_context",
+      "fromSide": "right",
+      "toNode": "needs_input",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "merge_existing_route--next--merge_existing_context",
+      "fromNode": "merge_existing_route",
+      "fromSide": "right",
+      "toNode": "merge_existing_context",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "bundleforge_context--next--merge_existing_context",
+      "fromNode": "bundleforge_context",
+      "fromSide": "bottom",
+      "toNode": "merge_existing_context",
+      "toSide": "top",
+      "label": ""
+    },
+    {
+      "id": "merge_existing_context--next--merge_existing",
+      "fromNode": "merge_existing_context",
+      "fromSide": "right",
+      "toNode": "merge_existing",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "create_bundle_route--next--create_bundle_context",
+      "fromNode": "create_bundle_route",
+      "fromSide": "right",
+      "toNode": "create_bundle_context",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "bundleforge_context--next--create_bundle_context",
+      "fromNode": "bundleforge_context",
+      "fromSide": "bottom",
+      "toNode": "create_bundle_context",
+      "toSide": "top",
+      "label": ""
+    },
+    {
+      "id": "create_bundle_context--next--create_bundle",
+      "fromNode": "create_bundle_context",
+      "fromSide": "right",
+      "toNode": "create_bundle",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "pending_route--next--pending_context",
+      "fromNode": "pending_route",
+      "fromSide": "right",
+      "toNode": "pending_context",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "bundleforge_context--next--pending_context",
+      "fromNode": "bundleforge_context",
+      "fromSide": "bottom",
+      "toNode": "pending_context",
+      "toSide": "top",
+      "label": ""
+    },
+    {
+      "id": "pending_context--next--pending",
+      "fromNode": "pending_context",
+      "fromSide": "right",
+      "toNode": "pending",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "duplicate_route--next--duplicate_context",
+      "fromNode": "duplicate_route",
+      "fromSide": "right",
+      "toNode": "duplicate_context",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "bundleforge_context--next--duplicate_context",
+      "fromNode": "bundleforge_context",
+      "fromSide": "bottom",
+      "toNode": "duplicate_context",
+      "toSide": "top",
+      "label": ""
+    },
+    {
+      "id": "duplicate_context--next--duplicate",
+      "fromNode": "duplicate_context",
+      "fromSide": "right",
+      "toNode": "duplicate",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "rejected_route--next--rejected_context",
+      "fromNode": "rejected_route",
+      "fromSide": "right",
+      "toNode": "rejected_context",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "bundleforge_context--next--rejected_context",
+      "fromNode": "bundleforge_context",
+      "fromSide": "bottom",
+      "toNode": "rejected_context",
+      "toSide": "top",
+      "label": ""
+    },
+    {
+      "id": "rejected_context--next--rejected",
+      "fromNode": "rejected_context",
+      "fromSide": "right",
+      "toNode": "rejected",
+      "toSide": "left",
+      "label": ""
+    }
+  ],
+  "canvasgate": {
+    "version": 3,
+    "permissions": {
+      "read_dirs": [
+        "input",
+        "context"
+      ],
+      "write_dirs": [],
+      "allow_cli": false,
+      "require_process_isolation": true
+    }
+  }
+}

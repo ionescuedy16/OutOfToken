@@ -1,0 +1,357 @@
+{
+  "nodes": [
+    {
+      "id": "idea_source",
+      "type": "file",
+      "file": "input/hybrid_idea.md",
+      "x": 0,
+      "y": 40,
+      "width": 260,
+      "height": 140
+    },
+    {
+      "id": "policy_source",
+      "type": "file",
+      "file": "context/BundleForge.md",
+      "x": 0,
+      "y": 260,
+      "width": 260,
+      "height": 140
+    },
+    {
+      "id": "schema_gate",
+      "type": "text",
+      "text": "GATE: YAML_EQ:schema_version=1",
+      "x": 320,
+      "y": 40,
+      "width": 250,
+      "height": 100
+    },
+    {
+      "id": "scope_gate",
+      "type": "text",
+      "text": "GATE: YAML_EQ:in_scope=true",
+      "x": 620,
+      "y": 40,
+      "width": 250,
+      "height": 100
+    },
+    {
+      "id": "feasible_gate",
+      "type": "text",
+      "text": "GATE: YAML_EQ:feasible=true",
+      "x": 920,
+      "y": 40,
+      "width": 250,
+      "height": 100
+    },
+    {
+      "id": "blocked_join",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 920,
+      "y": -160,
+      "width": 220,
+      "height": 90
+    },
+    {
+      "id": "blocked_by_gate",
+      "type": "text",
+      "text": "OUTPUT: blocked_by_gate",
+      "x": 1220,
+      "y": -160,
+      "width": 240,
+      "height": 90
+    },
+    {
+      "id": "slice_proposal",
+      "type": "text",
+      "text": "SLICE: SECTION:Proposal",
+      "x": 1220,
+      "y": 40,
+      "width": 240,
+      "height": 100
+    },
+    {
+      "id": "slice_policy",
+      "type": "text",
+      "text": "SLICE: SECTION:BundleForge intake policy",
+      "x": 1220,
+      "y": 260,
+      "width": 260,
+      "height": 100
+    },
+    {
+      "id": "agent_inputs",
+      "type": "text",
+      "text": "JOIN: ALL",
+      "x": 1540,
+      "y": 140,
+      "width": 200,
+      "height": 90
+    },
+    {
+      "id": "architect_agent",
+      "type": "text",
+      "text": "AGENT:\n{\"prompt\":\"Produce a concise JSON implementation brief with exact keys: title (string), impact (string), risk ('low', 'medium', or 'high'), and stack_steps (array of 3 concise engineering steps). Use ONLY the sliced Proposal and policy context.\",\"schema\":\"json\",\"max_retries\":2,\"min_confidence\":0.65,\"max_words\":240}",
+      "x": 1800,
+      "y": 110,
+      "width": 320,
+      "height": 160
+    },
+    {
+      "id": "verify_json_keys",
+      "type": "text",
+      "text": "GATE: JSON_KEYS:title,impact,risk,stack_steps",
+      "x": 2180,
+      "y": 140,
+      "width": 280,
+      "height": 100
+    },
+    {
+      "id": "verify_length",
+      "type": "text",
+      "text": "GATE: LEN_LT:2000",
+      "x": 2520,
+      "y": 140,
+      "width": 220,
+      "height": 100
+    },
+    {
+      "id": "abort_invalid_join",
+      "type": "text",
+      "text": "JOIN: ANY",
+      "x": 2520,
+      "y": 330,
+      "width": 220,
+      "height": 90
+    },
+    {
+      "id": "abort_invalid",
+      "type": "text",
+      "text": "ABORT: Agent output failed deterministic contract checks",
+      "x": 2800,
+      "y": 330,
+      "width": 280,
+      "height": 90
+    },
+    {
+      "id": "write_brief",
+      "type": "text",
+      "text": "WRITE: OVERWRITE:outputs/approved_brief.json",
+      "x": 2800,
+      "y": 60,
+      "width": 280,
+      "height": 95
+    },
+    {
+      "id": "approved_brief",
+      "type": "text",
+      "text": "OUTPUT: approved_brief",
+      "x": 2800,
+      "y": 195,
+      "width": 280,
+      "height": 95
+    }
+  ],
+  "edges": [
+    {
+      "id": "idea_source--schema_gate",
+      "fromNode": "idea_source",
+      "fromSide": "right",
+      "toNode": "schema_gate",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "schema_gate--false--blocked_join",
+      "fromNode": "schema_gate",
+      "fromSide": "top",
+      "toNode": "blocked_join",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "schema_gate--true--scope_gate",
+      "fromNode": "schema_gate",
+      "fromSide": "right",
+      "toNode": "scope_gate",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "scope_gate--false--blocked_join",
+      "fromNode": "scope_gate",
+      "fromSide": "top",
+      "toNode": "blocked_join",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "scope_gate--true--feasible_gate",
+      "fromNode": "scope_gate",
+      "fromSide": "right",
+      "toNode": "feasible_gate",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "feasible_gate--false--blocked_join",
+      "fromNode": "feasible_gate",
+      "fromSide": "top",
+      "toNode": "blocked_join",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "blocked_join--blocked_by_gate",
+      "fromNode": "blocked_join",
+      "fromSide": "right",
+      "toNode": "blocked_by_gate",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "feasible_gate--true--slice_proposal",
+      "fromNode": "feasible_gate",
+      "fromSide": "right",
+      "toNode": "slice_proposal",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "policy_source--slice_policy",
+      "fromNode": "policy_source",
+      "fromSide": "right",
+      "toNode": "slice_policy",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "slice_proposal--agent_inputs",
+      "fromNode": "slice_proposal",
+      "fromSide": "right",
+      "toNode": "agent_inputs",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "slice_policy--agent_inputs",
+      "fromNode": "slice_policy",
+      "fromSide": "right",
+      "toNode": "agent_inputs",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "agent_inputs--architect_agent",
+      "fromNode": "agent_inputs",
+      "fromSide": "right",
+      "toNode": "architect_agent",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "architect_agent--verify_json_keys",
+      "fromNode": "architect_agent",
+      "fromSide": "right",
+      "toNode": "verify_json_keys",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "verify_json_keys--false--abort_invalid_join",
+      "fromNode": "verify_json_keys",
+      "fromSide": "bottom",
+      "toNode": "abort_invalid_join",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "verify_json_keys--true--verify_length",
+      "fromNode": "verify_json_keys",
+      "fromSide": "right",
+      "toNode": "verify_length",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "verify_length--false--abort_invalid_join",
+      "fromNode": "verify_length",
+      "fromSide": "bottom",
+      "toNode": "abort_invalid_join",
+      "toSide": "left",
+      "label": "false"
+    },
+    {
+      "id": "abort_invalid_join--abort_invalid",
+      "fromNode": "abort_invalid_join",
+      "fromSide": "right",
+      "toNode": "abort_invalid",
+      "toSide": "left",
+      "label": ""
+    },
+    {
+      "id": "verify_length--true--write_brief",
+      "fromNode": "verify_length",
+      "fromSide": "right",
+      "toNode": "write_brief",
+      "toSide": "left",
+      "label": "true"
+    },
+    {
+      "id": "verify_length--true--approved_brief",
+      "fromNode": "verify_length",
+      "fromSide": "right",
+      "toNode": "approved_brief",
+      "toSide": "left",
+      "label": "true"
+    }
+  ],
+  "canvasgate": {
+    "version": 3,
+    "require_contracts": [
+      "architect_agent"
+    ],
+    "permissions": {
+      "read_dirs": [
+        "input",
+        "context"
+      ],
+      "write_dirs": [
+        "outputs"
+      ],
+      "allow_cli": false,
+      "require_process_isolation": true
+    },
+    "contracts": {
+      "architect_agent": {
+        "description": "Strict context isolation and structured JSON output contract for the BundleForge implementation architect.",
+        "input": {
+          "allowed_sources": [
+            "input/hybrid_idea.md",
+            "context/BundleForge.md"
+          ]
+        },
+        "output": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "minLength": 3 },
+              "impact": { "type": "string", "minLength": 5 },
+              "risk": { "type": "string", "enum": ["low", "medium", "high"] },
+              "stack_steps": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 3 },
+                "minItems": 2,
+                "maxItems": 5
+              }
+            },
+            "required": ["title", "impact", "risk", "stack_steps"],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  }
+}

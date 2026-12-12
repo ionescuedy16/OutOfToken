@@ -1,0 +1,6 @@
+.canvasgate/
+.studio/
+.test-*/
+.intake-*/
+__pycache__/
+runs/

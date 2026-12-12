@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "type": "string", "enum": ["fits", "adapt", "outside", "unclear"] },
+    "summary": { "type": "string" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "type": "string", "enum": ["requirement", "placement", "reuse"] },
+          "path": { "type": "string" },
+          "line": { "type": "integer" },
+          "why": { "type": "string" }
+        },
+        "required": ["kind", "path", "line", "why"]
+      }
+    },
+    "questions": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["verdict", "summary", "evidence", "questions"]
+}

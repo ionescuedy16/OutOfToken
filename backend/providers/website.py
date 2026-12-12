@@ -133,7 +133,8 @@ class PublicWebsiteProvider:
             target.scheme != "https" or not host or port not in {None, 443}
             or target.username is not None or target.password is not None
             or not re.fullmatch(r"[a-z0-9.-]+", host)
-            or any(label.startswith("spotify") for label in host.split("."))
+            or any(host == domain or host.endswith("." + domain)
+                   for domain in ("spotify.com", "youtube.com", "youtu.be"))
         ):
             raise ProviderError("Source URL failed host validation")
         policy = self.policies.get(host)

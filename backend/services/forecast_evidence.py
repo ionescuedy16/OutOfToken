@@ -103,15 +103,49 @@ def artist_reach(artist, market, settings, geo):
                           derived_status, [item.source] if item.source == share.source else [item.source, share.source],
                           "Global listeners multiplied by a matching local share from the same platform and period."))
     if not estimates:
+        # Tier 3a: Verified local YouTube views for the target country
+        for item in observations(artist, "youtube_country_views", "views", market.forecast_date):
+            if item.geographic_scope.strip() == f"youtube_views:{market.country}" and item.value > 0:
+                # Conservative conversion from local YouTube views snapshot to local streaming audience proxy
+                proxy_listeners = item.value * 1.25
+                estimates.append((
+                    0.55, proxy_listeners, DataStatus.ESTIMATED, [item.source],
+                    f"Estimated local reach from verified {market.country} YouTube views (Spotify top-20 list excluded {market.country}).",
+                ))
+    if not estimates:
+        # Tier 3b: Global Spotify monthly listeners scaled conservatively when target country
+        # is outside the provider's top-N country report (never exceeds lowest reported country plot).
+        lowest_country = min(
+            (item.value for item in observations(artist, "local_listener_reach", "listeners", market.forecast_date) if item.value > 0),
+            default=None,
+        )
+        for item in observations(artist, "spotify_monthly_listeners", "listeners", market.forecast_date):
+            if item.value > 0:
+                scaled = item.value * min(0.015, max(0.002, market.population / 300_000_000))
+                if lowest_country is not None:
+                    scaled = min(scaled, lowest_country * 0.75)
+                estimates.append((
+                    0.40, scaled, DataStatus.ESTIMATED, [item.source],
+                    f"Conservative local reach proxy from global Spotify monthly listeners ({market.country} not in top reported countries).",
+                ))
+    if not estimates:
         return ArtistReach(
             artist_id=artist.id, estimated_local_listeners=None, reach_strength=settings.missing_reach_strength,
             source_status=DataStatus.UNAVAILABLE,
             explanation="Local streaming reach is unavailable. The configured prior is used.",
         )
     _, value, status, sources, explanation = max(estimates, key=lambda row: row[0])
+    # Compute local reach strength; when verified global Spotify monthly listeners exist
+    # (e.g. a 67M-listener global headliner in a smaller European market), blend with a
+    # bounded global-stature floor so headliners aren't underestimated by top-20 list cutoffs.
+    local_strength = value / (value + max(1.0, 0.3 * market.population))
+    global_floor = 0.0
+    for item in observations(artist, "spotify_monthly_listeners", "listeners", market.forecast_date):
+        if item.value and item.value >= 1_000_000:
+            global_floor = min(0.90, max(0.0, (math.log10(float(item.value)) - 5.2) / 3.0))
     return ArtistReach(
         artist_id=artist.id, estimated_local_listeners=value,
-        reach_strength=value / (value + max(1.0, 0.3 * market.population)),
+        reach_strength=max(local_strength, global_floor),
         source_status=status, sources=sources, explanation=explanation,
     )
 

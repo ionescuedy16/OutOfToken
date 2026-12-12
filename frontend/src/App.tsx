@@ -1,21 +1,25 @@
-import { Activity, AudioLines, BookOpen, CalendarRange, LayoutDashboard, Network, Radar, RotateCcw, Ticket, Waves } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { getFestival, request, send, updateStage } from "./api";
+import { createStage, deleteStage, getFestival, request, send, updateStage } from "./api";
 import { ArtistResearch, ImportHistory } from "./ArtistResearch";
-import { DigitalTwin, Optimizer } from "./CrowdSimulation";
-import type { Comparison, RunSimulation } from "./CrowdSimulation";
+import { DigitalTwin } from "./CrowdSimulation";
+import type { Comparison } from "./CrowdSimulation";
 import { Copilot } from "./Copilot";
 import type { Applied, ScheduleContext } from "./Copilot";
 import type { FestivalConfiguration, HistoricalEvent, StageConfiguration } from "./contracts";
 import type { ForecastArtist, ForecastComparison, ForecastDefaults } from "./forecastContracts";
 import { count, pct, TicketForecast } from "./TicketForecast";
 import type { ForecastInput } from "./TicketForecast";
+import { ParetoOptimizer } from "./ParetoOptimizer";
 
 const pages = [
-  ["overview","Overview",LayoutDashboard],["artists","Artist Intelligence",AudioLines],["audience","Audience Graph",Network],
-  ["ticket-forecast","Ticket Forecast",Ticket],["optimizer","Lineup Optimizer",CalendarRange],["simulation","Crowd Simulation",Waves],
-  ["sources","Data Sources",BookOpen],
-  ["copilot","AI Copilot",Radar],
+  ["overview", "Overview"],
+  ["artists", "Artists"],
+  ["optimizer", "Lineup Optimizer"],
+  ["audience", "Audience Graph"],
+  ["ticket-forecast", "Ticket Forecast"],
+  ["simulation", "Crowd Simulation"],
+  ["sources", "Data Sources"],
+  ["copilot", "Schedule Copilot"],
 ] as const;
 type Page = typeof pages[number][0];
 const readPage = ():Page => pages.find(([id])=>id===location.hash.slice(1))?.[0]??"overview";
@@ -28,28 +32,29 @@ function Stat({label,value,detail}:{label:string;value:string;detail:string}){
 function Overview({festival,result,simulation,input,loading,simulationError,onSim}:{festival:FestivalConfiguration;result:ForecastComparison|null;simulation:Comparison|null;input:ForecastInput;loading:boolean;simulationError:string;onSim:()=>void}){
   const scenario=result?.scenarios.find(item=>item.name===simulation?.lineup)??result?.scenarios[0];
   const metrics=simulation?.optimized.metrics;
-  const n=(v:number|null|undefined)=>v==null?"—":count.format(v);
+  const n=(v:number|null|undefined)=>v==null?"Not set":count.format(v);
+  const obs=(o:{value:number|null;status:string})=>o.status==="UNAVAILABLE"||o.value==null?"Not set":count.format(o.value);
   return <div className="stack">
-    <div className="hero"><div><p className="eyebrow">{input.market.location} · {input.market.country}</p><h1>{festival.name}</h1><p>Experience your festival before it happens.</p></div><div className="hero-date"><CalendarRange size={20}/><span>Festival dates</span><strong>{input.market.starts_on} → {input.market.ends_on}</strong></div></div>
+    <div className="hero"><div><p className="eyebrow">{input.market.location} / {input.market.country}</p><h1>{festival.name}</h1><p>Festival schedule, attendance forecast, and stage capacity model.</p></div><div className="hero-date"><span>Festival dates</span><strong>{input.market.starts_on} to {input.market.ends_on}</strong></div></div>
     <div className="stats">
-      <Stat label="Already sold" value={n(festival.tickets_sold.value)} detail={`${n(festival.ticket_inventory.value)} ticket inventory`}/>
-      <Stat label="Forecast final sales" value={n(scenario?.base.estimated_total_ticket_sales)} detail={scenario?.name??"Awaiting forecast"}/>
-      <Stat label="Incremental demand" value={n(scenario?.base.additional_lineup_demand)} detail="Above baseline demand"/>
-      <Stat label="Evidence completeness" value={result?.diagnostics.mean_pair_feature_completeness==null?"—":pct.format(result.diagnostics.mean_pair_feature_completeness)} detail="Mean coverage across artist pairs"/>
+      <Stat label="Already sold" value={obs(festival.tickets_sold)} detail={festival.ticket_inventory.status==="UNAVAILABLE"?"Inventory not configured":`${obs(festival.ticket_inventory)} ticket inventory`}/>
+      <Stat label="Forecast final sales" value={n(scenario?.base.estimated_total_ticket_sales)} detail={scenario?.name??"Run forecast to calculate"}/>
+      <Stat label="Incremental demand" value={n(scenario?.base.additional_lineup_demand)} detail={scenario?"Above baseline demand":"No lineup forecast yet"}/>
+      <Stat label="Evidence completeness" value={result?.diagnostics.mean_pair_feature_completeness==null?"N/A":pct.format(result.diagnostics.mean_pair_feature_completeness)} detail="Mean coverage across artist pairs"/>
     </div>
     <div className="overview-grid">
-      {simulation?<DigitalTwin data={simulation} preview/>:<section className="panel preview-empty"><Waves/><h2>Simulation preview</h2><p>{loading?"Calculating the festival simulation.":simulationError||"Generate a schedule to populate the map."}</p>
-        {input.lineups.some(lineup=>lineup.artist_ids.length)?<button disabled={loading} onClick={onSim}>Run simulation</button>:<a href="#ticket-forecast">Add artists to a lineup</a>}
+      {simulation?<DigitalTwin data={simulation} preview/>:<section className="preview-empty"><h2>Simulation preview</h2><p>{loading?"Calculating the festival simulation.":simulationError||"Run the optimization engine or a lineup forecast to populate the map."}</p>
+        {input.lineups.some(lineup=>lineup.artist_ids.length)?<button disabled={loading} onClick={onSim}>Run simulation</button>:<a href="#artists">Add artists to start building your festival</a>}
       </section>}
       <div className="stack">
-        <section className="panel"><div className="panel-head"><h2>Selected artists</h2><a href="#ticket-forecast">Edit lineup</a></div>
-          {scenario?.artist_ids.length?<ul className="metric-list">{scenario.artist_ids.map(id=><li key={id}><b>{result?.affinity.artists.find(a=>a.id===id)?.name??id}</b></li>)}</ul>:<p className="muted">No forecast artist selection yet.</p>}
+        <section className="panel"><div className="panel-head"><h2>Selected artists</h2><a href="#optimizer">Open optimizer</a></div>
+          {scenario?.artist_ids.length?<ul className="metric-list">{scenario.artist_ids.map(id=><li key={id}><b>{result?.affinity.artists.find(a=>a.id===id)?.name??id}</b></li>)}</ul>:<p className="muted">Add artists to start building your festival.</p>}
         </section>
-        <section className="panel"><h2>Schedule metrics</h2><ul className="metric-list"><li>Peak simultaneous attendance <b>{n(metrics?.peak_simultaneous_attendance)}</b></li><li>Preferred performance visits <b>{n(metrics?.preferred_performances_attended)}</b></li><li>Modeled satisfaction <b>{metrics?pct.format(metrics.audience_satisfaction):"—"}</b></li></ul></section>
+        <section className="panel"><h2>Schedule metrics</h2><ul className="metric-list"><li>Peak simultaneous attendance <b>{n(metrics?.peak_simultaneous_attendance)}</b></li><li>Preferred performance visits <b>{n(metrics?.preferred_performances_attended)}</b></li><li>Modeled satisfaction <b>{metrics?pct.format(metrics.audience_satisfaction):"N/A"}</b></li></ul></section>
       </div>
     </div>
-    <section className="panel"><div className="panel-head"><h2>Estimated attendee profile</h2><span className="pill">{n(scenario?.base.estimated_attendees)} attendees</span></div>
-      {scenario?<div className="fields">{Object.entries(scenario.demographics.age_counts).map(([label,v])=><div className="age" key={label}><span>{label} · {n(v)}</span><meter min={0} max={Math.max(1,scenario.base.estimated_attendees)} value={v}/></div>)}</div>:<p className="muted">Attendee estimates will appear after a forecast.</p>}
+    <section className="panel"><div className="panel-head"><h2>Estimated attendee profile</h2><span className="pill">{scenario?`${n(scenario.base.estimated_attendees)} attendees`:"No forecast"}</span></div>
+      {scenario?<div className="fields">{Object.entries(scenario.demographics.age_counts).map(([label,v])=><div className="age" key={label}><span>{label} · {n(v)}</span><meter min={0} max={Math.max(1,scenario.base.estimated_attendees)} value={v}/></div>)}</div>:<p className="muted">No forecast data yet. Research artists and run a lineup comparison to generate modeled estimates.</p>}
     </section>
   </div>;
 }
@@ -62,21 +67,21 @@ function Audience({result}:{result:ForecastComparison|null}){
   const points=artists.map((a,i)=>({id:a.id,x:360+235*Math.cos(-Math.PI/2+i*2*Math.PI/artists.length),y:190+125*Math.sin(-Math.PI/2+i*2*Math.PI/artists.length)}));
   return <div className="stack"><section className="panel"><h2>Artist affinity heatmap</h2><p className="muted">Similarity scores from 0 to 1. Confidence describes evidence quality. These scores represent modeled similarity.</p>
     <div className="table-scroll"><table className="affinity"><thead><tr><th>Artist</th>{artists.map(a=><th key={a.id} title={a.context??undefined}>{a.name}</th>)}</tr></thead><tbody>
-      {matrix.map((row,i)=><tr key={artists[i].id}><th>{artists[i].name}<small>{artists[i].context}</small></th>{row.map((cell,j)=><td key={artists[j].id} title={`Evidence confidence ${pct.format(cell.confidence)}`} style={cell.score==null?undefined:{background:`rgba(102,95,238,${.16+.63*cell.score})`}}>{cell.score?.toFixed(2)??"N/A"}</td>)}</tr>)}
+      {matrix.map((row,i)=><tr key={artists[i].id}><th>{artists[i].name}<small>{artists[i].context}</small></th>{row.map((cell,j)=><td key={artists[j].id} title={`Evidence confidence ${pct.format(cell.confidence)}`} style={cell.score==null?undefined:{background:`rgba(31,74,66,${0.08+0.42*cell.score})`,color:cell.score>0.55?"#ffffff":"#161614"}}>{cell.score?.toFixed(2)??"N/A"}</td>)}</tr>)}
     </tbody></table></div></section>
-    <section className="panel"><div className="panel-head"><h2>Affinity network</h2><label>Focus artist<select value={selected.id} onChange={e=>setPicked(artists.findIndex(a=>a.id===e.target.value))}>{artists.map(a=><option key={a.id} value={a.id}>{a.name} · {a.context}</option>)}</select></label></div>
+    <section className="panel"><div className="panel-head"><h2>Affinity network</h2><label>Focus artist<select value={selected.id} onChange={e=>setPicked(artists.findIndex(a=>a.id===e.target.value))}>{artists.map(a=><option key={a.id} value={a.id}>{a.name} ({a.context})</option>)}</select></label></div>
       <svg viewBox="0 0 720 380" className="network" role="img" aria-label="Artist similarity network">
         {points.flatMap((p,i)=>points.slice(i+1).map((q,k)=>{
           const score=matrix[i][i+1+k].score;
-          return score?<line key={p.id+q.id} x1={p.x} x2={q.x} y1={p.y} y2={q.y} stroke={p.id===selected.id||q.id===selected.id?"#51e5d6":"#675c9c"} strokeWidth={1+score*7} opacity={Math.max(.24,score)}/>:null;
+          return score?<line key={p.id+q.id} x1={p.x} x2={q.x} y1={p.y} y2={q.y} stroke={p.id===selected.id||q.id===selected.id?"#c23b26":"#8a8478"} strokeWidth={1+score*6} opacity={Math.max(0.28,score)}/>:null;
         }))}
-        {points.map((p,i)=><g key={p.id} onClick={()=>setPicked(i)} className="network-node"><circle cx={p.x} cy={p.y} r={18} fill={p.id===selected.id?"#62ebde":"#8374ec"}/><text x={p.x} y={p.y+39} textAnchor="middle" fill="#e1efff">{artists[i].name}</text></g>)}
+        {points.map((p,i)=><g key={p.id} onClick={()=>setPicked(i)} className="network-node"><circle cx={p.x} cy={p.y} r={16} fill={p.id===selected.id?"#c23b26":"#1f4a42"}/><text x={p.x} y={p.y+36} textAnchor="middle" fill="#161614">{artists[i].name}</text></g>)}
       </svg>
     </section>
   </div>;
 }
 
-function StageSettings({stage,onSaved}:{stage:StageConfiguration;onSaved:(festival:FestivalConfiguration)=>void}){
+function StageSettings({stage,canDelete,onSaved}:{stage:StageConfiguration;canDelete:boolean;onSaved:(festival:FestivalConfiguration)=>void}){
   const [status,setStatus]=useState("");
   const [busy,setBusy]=useState(false);
   async function save(e:React.FormEvent<HTMLFormElement>){
@@ -84,12 +89,73 @@ function StageSettings({stage,onSaved}:{stage:StageConfiguration;onSaved:(festiv
     try{onSaved(await updateStage(stage.id,{name:String(f.get("name")).trim(),capacity:Number(f.get("capacity")),map_x:Number(f.get("x")),map_y:Number(f.get("y"))}));setStatus("Stage saved.");}
     catch(e){setStatus(errorText(e));}finally{setBusy(false);}
   }
+  async function remove(){
+    setBusy(true);setStatus("");
+    try{onSaved(await deleteStage(stage.id));}
+    catch(e){setStatus(errorText(e));setBusy(false);}
+  }
   return <form className="inset" onSubmit={save}><fieldset disabled={busy} className="stack">
     <b>{stage.name}</b><label>Stage name<input name="name" defaultValue={stage.name} required maxLength={80}/></label>
     <div className="fields"><label>Capacity<input type="number" name="capacity" defaultValue={stage.capacity.value??0} min={0} required/></label>
     <label>Map X<input type="number" name="x" defaultValue={stage.map_x.value??0} min={0} max={1} step="any" required/></label>
     <label>Map Y<input type="number" name="y" defaultValue={stage.map_y.value??0} min={0} max={1} step="any" required/></label></div>
-    <div><button type="submit">{busy?"Saving…":"Save stage"}</button></div>{status&&<span role="status">{status}</span>}
+    <div style={{display:"flex",gap:"8px",alignItems:"center"}}>
+      <button type="submit">{busy?"Saving...":"Save stage"}</button>
+      {canDelete&&<button type="button" onClick={()=>void remove()}>Remove</button>}
+    </div>
+    {status&&<span role="status">{status}</span>}
+  </fieldset></form>;
+}
+
+function AddStageForm({onSaved}:{onSaved:(festival:FestivalConfiguration)=>void}){
+  const [name,setName]=useState("");
+  const [capacity,setCapacity]=useState("15000");
+  const [x,setX]=useState("0.5");
+  const [y,setY]=useState("0.5");
+  const [status,setStatus]=useState("");
+  const [busy,setBusy]=useState(false);
+  async function submit(e:React.FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    if(!name.trim())return;
+    setBusy(true);setStatus("");
+    try{
+      onSaved(await createStage({name:name.trim(),capacity:Number(capacity),map_x:Number(x),map_y:Number(y)}));
+      setName("");setStatus("Stage added.");
+    }catch(e){setStatus(errorText(e));}finally{setBusy(false);}
+  }
+  return <form className="inset" onSubmit={submit}><fieldset disabled={busy} className="stack">
+    <b>Add a new stage</b>
+    <label>Stage name<input value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Secondary Stage, Electronic Tent" required maxLength={80}/></label>
+    <div className="fields">
+      <label>Capacity<input type="number" value={capacity} onChange={e=>setCapacity(e.target.value)} min={0} required/></label>
+      <label>Map X<input type="number" value={x} onChange={e=>setX(e.target.value)} min={0} max={1} step="any" required/></label>
+      <label>Map Y<input type="number" value={y} onChange={e=>setY(e.target.value)} min={0} max={1} step="any" required/></label>
+    </div>
+    <div><button type="submit" className="primary">{busy?"Adding...":"Add stage"}</button></div>
+    {status&&<span role="status">{status}</span>}
+  </fieldset></form>;
+}
+
+function VenueTicketsForm({festival,onSaved}:{festival:FestivalConfiguration;onSaved:(festival:FestivalConfiguration)=>void}){
+  const [sold,setSold]=useState(String(festival.tickets_sold.value??0));
+  const [inventory,setInventory]=useState(String(festival.ticket_inventory.value??0));
+  const [status,setStatus]=useState("");
+  const [busy,setBusy]=useState(false);
+  async function submit(e:React.FormEvent<HTMLFormElement>){
+    e.preventDefault();setBusy(true);setStatus("");
+    try{
+      onSaved(await send<FestivalConfiguration>("/api/festival/tickets",{tickets_sold:Number(sold),ticket_inventory:Number(inventory)},"PUT"));
+      setStatus("Ticket inventory saved.");
+    }catch(e){setStatus(errorText(e));}finally{setBusy(false);}
+  }
+  return <form className="inset" onSubmit={submit} style={{marginBottom:"14px"}}><fieldset disabled={busy} className="stack">
+    <b>Festival ticket capacity</b>
+    <div className="fields">
+      <label>Tickets already sold<input type="number" value={sold} onChange={e=>setSold(e.target.value)} min={0} required/></label>
+      <label>Maximum ticket inventory<input type="number" value={inventory} onChange={e=>setInventory(e.target.value)} min={0} required/></label>
+    </div>
+    <div><button type="submit">{busy?"Saving...":"Save ticket capacity"}</button></div>
+    {status&&<span role="status">{status}</span>}
   </fieldset></form>;
 }
 
@@ -102,13 +168,20 @@ function Sources({festival,onSaved}:{festival:FestivalConfiguration;onSaved:(fes
     ["MusicBrainz","Identity and identifiers","https://musicbrainz.org/doc/MusicBrainz_API"],["Last.fm","Platform listeners and tags · configured access","https://www.last.fm/api"],["Ticketmaster","Venue and event listings · configured access","https://developer.ticketmaster.com/products-and-docs/apis/discovery-api/v2/"]
   ];
   return <div className="stack"><section className="panel"><h2>Evidence and provenance</h2><ul className="metric-list">{providers.map(([name,detail,url])=><li key={name}><a href={url} target="_blank" rel="noreferrer">{name}</a><span>{detail}</span></li>)}</ul>
-    <div className="pill-row">{["VERIFIED","USER_PROVIDED","ESTIMATED","DEMO","UNAVAILABLE"].map(s=><span className="pill" key={s}>{s}</span>)}</div>
+    <div className="pill-row">{["VERIFIED","USER_PROVIDED","ESTIMATED","UNAVAILABLE"].map(s=><span className="pill" key={s}>{s}</span>)}</div>
     {festival.assumptions.map(a=><p className="muted" key={a}>{a}</p>)}</section>
     <ImportHistory onImported={refresh}/>
     <section className="panel"><div className="panel-head"><h2>Historical events</h2><button onClick={()=>void refresh()}>Refresh events</button></div>
       {error?<p role="alert">{error}</p>:events===null?<p role="status">Loading events.</p>:events.length?<ul className="metric-list">{events.map(event=><li key={event.id}><b>{event.name}</b><span>{event.starts_at.slice(0,10)} · {event.location??"Location unavailable"} {event.sources.find(s=>s.url)?.url&&<a href={event.sources.find(s=>s.url)?.url??undefined}>Source</a>}</span></li>)}</ul>:<p className="muted">No historical events imported.</p>}
     </section>
-    <section className="panel"><h2>Venue configuration</h2><div className="fields">{festival.stages.map(stage=><StageSettings key={stage.id} stage={stage} onSaved={onSaved}/>)}</div></section>
+    <section className="panel">
+      <h2>Venue configuration</h2>
+      <VenueTicketsForm festival={festival} onSaved={onSaved}/>
+      <div className="fields">
+        {festival.stages.map(stage=><StageSettings key={stage.id} stage={stage} canDelete={festival.stages.length>1} onSaved={onSaved}/>)}
+        <AddStageForm onSaved={onSaved}/>
+      </div>
+    </section>
   </div>;
 }
 
@@ -141,7 +214,8 @@ export function App(){
       if(c.signal.aborted)return;
       setFestival(venue);setDefaults(d);
       const initial={market:d.market,lineups:d.lineups,settings:d.settings};
-      setInput(initial);void compare(initial,venue,c.signal);
+      setInput(initial);
+      if(initial.lineups.some(l=>l.artist_ids.length)){void compare(initial,venue,c.signal);}
     }).catch(e=>{if(!c.signal.aborted)setLoadError(errorText(e));});
     return ()=>{c.abort();simulationRequest.current?.abort();};
   },[attempt]);
@@ -179,21 +253,18 @@ export function App(){
       setFestival(venue);await compare(value,venue);
     }catch(e){setError(errorText(e));setBusy(false);}
   }
-  async function reset(name?:string){
+  async function createFestival(name:string){
     if(!defaults)return;
     setResetting(true);setLoadError("");
     try{
-      const venue=name===undefined?await send<FestivalConfiguration>("/api/festival/reset-demo"):
-        await send<FestivalConfiguration>("/api/festival/demo",{name});
-      setCreating(false);
+      const venue=await send<FestivalConfiguration>("/api/festival",{name});
+      setCreating(false);setFestivalName("");
       const initial={market:defaults.market,lineups:defaults.lineups,settings:defaults.settings};
+      stopSimulation();setResult(null);setUsed(null);setError("");
       setFestival(venue);setInput(initial);setArtists([]);setDraftKey(v=>v+1);location.hash="overview";
-      await compare(initial,venue);
     }catch(e){setLoadError(errorText(e));}finally{setResetting(false);}
   }
   const active=pages.find(([id])=>id===page)!;
-  const PageIcon=active[2];
-  const onOptimize:RunSimulation=(i,crowd,plan)=>{if(used)void runSimulation(used,i,crowd,plan);};
   function applyCopilot(result:Applied){
     setInput(current=>current&&({...current,lineups:current.lineups.map((row,index)=>
       index===result.lineup_index?{...row,artist_ids:result.artist_ids}:row)}));
@@ -201,38 +272,48 @@ export function App(){
     location.hash="ticket-forecast";
   }
   return <div className="shell">
-    <aside><a className="brand" href="#overview"><span className="brandmark"><AudioLines size={22}/></span>CROWDOS</a>
-      <div className="workspace"><span className="workspace-icon"><Activity size={17}/></span><div><b>OutOfToken</b><small>Festival workspace</small></div></div>
-      <nav aria-label="Workspace">{pages.map(([id,label,Icon])=><a href={`#${id}`} aria-current={page===id?"page":undefined} key={id}><Icon size={17}/><span>{label}</span></a>)}</nav>
-    </aside>
-    <div className="workspace-main"><header><div className="breadcrumb">Workspace <span>/</span> <b>{active[1]}</b></div><div className="toolbar"><a href="#copilot">Open Copilot</a><span className="pill">{festival?.configuration_status??"CONNECTING"}</span><button disabled={!defaults||resetting||busy} onClick={()=>void reset()}><RotateCcw size={14}/>{resetting?"Resetting…":"Reset demo"}</button></div></header>
-      <main>
-        {page==="overview"&&festival&&<div className="toolbar mb-3">
-          <button type="button" disabled={busy||resetting} onClick={()=>setCreating(v=>!v)}>{creating?"Close festival setup":"Create demo festival"}</button>
-        </div>}
-        {page==="overview"&&creating&&festival&&<form className="panel stack mb-3" onSubmit={e=>{e.preventDefault();if(festivalName.trim())void reset(festivalName.trim());}}>
-          <label>Festival name<input required maxLength={100} value={festivalName} onChange={e=>setFestivalName(e.target.value)}/></label>
-          <p className="muted">Start this workspace with the demo inventory and stage layout. This replaces the current festival settings.</p>
-          <div><button className="primary" type="submit" disabled={!festivalName.trim()||resetting||busy}>Create festival</button></div>
-        </form>}
-        {page!=="overview"&&<div className="page-title"><PageIcon/><h1>{active[1]}</h1></div>}
-        {loadError&&<p role="alert" className="notice">{loadError} <button onClick={()=>setAttempt(a=>a+1)}>Retry connection</button></p>}
-        {(!festival||!input||!defaults)&&!loadError&&<p role="status" className="panel">Loading festival workspace…</p>}
-        {festival&&input&&defaults&&<>
-          {page==="overview"&&<>{error&&<p role="alert" className="notice">{error}</p>}<Overview festival={festival} input={used??input} result={result} simulation={simulation} loading={busy||simBusy} simulationError={simError} onSim={()=>used?defaultSimulation(used):void compare(input,festival)}/></>}
-          <div hidden={page!=="artists"}><ArtistResearch key={draftKey} onForecastArtist={a=>setArtists(current=>[...current.filter(c=>c.id!==a.id),a])}/></div>
-          {page==="audience"&&<Audience result={result}/>}
-          <div hidden={page!=="ticket-forecast"}>
-            {result&&input!==used&&<p className="notice">Results reflect the last comparison. Run the forecast to apply draft changes.</p>}
-            <TicketForecast key={draftKey} input={input} defaults={defaults} festival={festival} artists={artists} onChange={setInput} onRun={(v,s,i)=>void runForecast(v,s,i)} busy={busy||resetting} result={result} error={error}/>
-          </div>
-          {page==="optimizer"&&(used&&used.lineups.some(l=>l.artist_ids.length)?<Optimizer input={used} data={simulation} onRun={onOptimize} busy={simBusy} error={simError}/>:<p className="notice"><a href="#ticket-forecast">Compare a populated lineup</a> to generate its schedule.</p>)}
-          {page==="simulation"&&(simulation?<DigitalTwin data={simulation}/>:<p className="notice" role="status">{simBusy?"Simulation is running.":simError||"Generate a schedule to start playback."} <a href="#optimizer">Open Lineup Optimizer</a></p>)}
-          {page==="sources"&&<Sources key={draftKey} festival={festival} onSaved={v=>{setFestival(v);stopSimulation();if(used)defaultSimulation(used);}}/>}
-          {page==="copilot"&&<Copilot key={draftKey} forecast={input} schedule={input===used?scheduleContext:undefined}
-            candidateIds={artists.map(a=>a.id).slice(0,16)} onApply={applyCopilot} venueBusy={resetting||busy}/>}
-        </>}
-      </main>
-    </div>
+    <header className="topbar">
+      <div className="topbar-left">
+        <a className="brand" href="#overview">CROWDOS</a>
+        <span className="workspace-tag">{festival?.name ?? "Festival workspace"}</span>
+      </div>
+      <div className="topbar-right">
+        <span className="status-label">{festival?.configuration_status === "UNAVAILABLE" ? "UNCONFIGURED" : (festival?.configuration_status ?? "CONNECTING")}</span>
+      </div>
+    </header>
+    <nav className="subnav" aria-label="Workspace">
+      {pages.map(([id, label]) => (
+        <a href={`#${id}`} aria-current={page === id ? "page" : undefined} key={id}>
+          {label}
+        </a>
+      ))}
+    </nav>
+    <main>
+      {page==="overview"&&festival&&<div className="toolbar" style={{marginBottom:14}}>
+        <button type="button" disabled={busy||resetting} onClick={()=>setCreating(v=>!v)}>{creating?"Close festival setup":"New festival"}</button>
+      </div>}
+      {page==="overview"&&creating&&festival&&<form className="panel stack" style={{marginBottom:16}} onSubmit={e=>{e.preventDefault();if(festivalName.trim())void createFestival(festivalName.trim());}}>
+        <label>Festival name<input required maxLength={100} value={festivalName} onChange={e=>setFestivalName(e.target.value)}/></label>
+        <p className="muted">Creates a clean workspace with unconfigured ticket inventory and stage capacities. Configure real venue numbers in Data Sources.</p>
+        <div><button className="primary" type="submit" disabled={!festivalName.trim()||resetting||busy}>Create festival</button></div>
+      </form>}
+      {page!=="overview"&&<div className="page-title"><h1>{active[1]}</h1><small>{input?.market.location ?? "Workspace"} / {input?.market.country ?? ""}</small></div>}
+      {loadError&&<p role="alert" className="notice">{loadError} <button onClick={()=>setAttempt(a=>a+1)}>Retry connection</button></p>}
+      {(!festival||!input||!defaults)&&!loadError&&<p role="status" className="panel">Loading festival workspace…</p>}
+      {festival&&input&&defaults&&<>
+        {page==="overview"&&<>{error&&<p role="alert" className="notice">{error}</p>}<Overview festival={festival} input={used??input} result={result} simulation={simulation} loading={busy||simBusy} simulationError={simError} onSim={()=>used?defaultSimulation(used):void compare(input,festival)}/></>}
+        <div hidden={page!=="artists"}><ArtistResearch key={draftKey} onForecastArtist={a=>setArtists(current=>[...current.filter(c=>c.id!==a.id),a])}/></div>
+        {page==="audience"&&<Audience result={result}/>}
+        <div hidden={page!=="ticket-forecast"}>
+          {result&&input!==used&&<p className="notice">Results reflect the last comparison. Run the forecast to apply draft changes.</p>}
+          <TicketForecast key={draftKey} input={input} defaults={defaults} festival={festival} artists={artists} onChange={setInput} onRun={(v,s,i)=>void runForecast(v,s,i)} busy={busy||resetting} result={result} error={error}/>
+        </div>
+        <div hidden={page!=="optimizer"}><ParetoOptimizer key={draftKey} input={used??input} festival={festival}/></div>
+        {page==="simulation"&&(simulation?<DigitalTwin data={simulation}/>:<p className="notice" role="status">{simBusy?"Simulation is running.":simError||"Generate a schedule to start playback."} <a href="#optimizer">Open Lineup Optimizer</a></p>)}
+        {page==="sources"&&<Sources key={draftKey} festival={festival} onSaved={v=>{setFestival(v);stopSimulation();if(used)defaultSimulation(used);}}/>}
+        {page==="copilot"&&<Copilot key={draftKey} forecast={input} schedule={input===used?scheduleContext:undefined}
+          candidateIds={artists.map(a=>a.id).slice(0,16)} onApply={applyCopilot} venueBusy={resetting||busy}/>}
+      </>}
+    </main>
   </div>;
 }

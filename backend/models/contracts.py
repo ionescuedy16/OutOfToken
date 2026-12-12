@@ -56,6 +56,8 @@ class ArtistEvidence(DataObservation):
     period: str | None
     evidence_excerpt: str | None
     confidence_explanation: str = Field(min_length=1)
+    published_on: date | None = None
+    provenance_type: str | None = None
 
     @model_validator(mode="after")
     def check_evidence(self):
@@ -92,6 +94,16 @@ class ArtistImage(Contract):
         return self
 
 
+class CatalogClaim(Contract):
+    category: str
+    value: str
+    source: DataSource
+    collected_at: AwareDatetime
+    published_on: date | None = None
+    status: DataStatus
+    evidence: str
+
+
 class ArtistProfile(Contract):
     id: str
     name: str
@@ -109,6 +121,7 @@ class ArtistProfile(Contract):
     subgenres: list[str] = Field(default_factory=list)
     similar_artists: list[str] = Field(default_factory=list)
     appearances: list[EventAppearance] = Field(default_factory=list)
+    catalog_claims: list[CatalogClaim] = Field(default_factory=list)
 
 
 class HistoricalEvent(Contract):
@@ -174,7 +187,7 @@ class FestivalConfiguration(Contract):
         return self
 
 
-class DemoFestivalCreate(Contract):
+class FestivalCreate(Contract):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
 

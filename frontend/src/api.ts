@@ -26,3 +26,11 @@ export function getFestival(signal: AbortSignal) {
 export function updateStage(id: string, stage: StageUpdate) {
   return send<FestivalConfiguration>(`/api/festival/stages/${encodeURIComponent(id)}`, stage, "PUT");
 }
+
+export function createStage(stage: StageUpdate) {
+  return send<FestivalConfiguration>("/api/festival/stages", stage, "POST");
+}
+
+export function deleteStage(id: string) {
+  return send<FestivalConfiguration>(`/api/festival/stages/${encodeURIComponent(id)}`, undefined, "DELETE");
+}

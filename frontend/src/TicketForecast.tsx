@@ -21,7 +21,7 @@ export function ForecastResults({ result }: { result: ForecastComparison }) {
         return <div key={s.name}><div className="range-label"><b>{s.name}</b><span>{count.format(base)} of {count.format(result.maximum_inventory)} tickets</span></div>
           <div className="range-track"><span className="range-sold" style={{width:`${scale(result.already_sold)}%`}}/><span className="range-band" style={{left:`${scale(low)}%`,width:`${Math.max(0,scale(high)-scale(low))}%`}}/><span className="range-base" style={{left:`${scale(base)}%`}}/></div>
         </div>;
-      })}<small>Cyan fill · Already sold  /  Purple band · Low to high  /  White marker · Base</small></div>
+      })}<small>Pine fill: Already sold / Slate band: Low to high / Vermilion marker: Base</small></div>
       <div className="table-scroll"><table><thead><tr><th>Base case</th>{result.scenarios.map(s => <th key={s.name}>{s.name}</th>)}</tr></thead>
       <tbody>{rows.map(([label, key]) => <tr key={key}><th>{label}</th>{result.scenarios.map(s => <td key={s.name}>{count.format(s.base[key])}</td>)}</tr>)}
       <tr><th>Low / Base / High sales</th>{result.scenarios.map(s => <td key={s.name}>{[s.low, s.base, s.high].map(v=>count.format(v.estimated_total_ticket_sales)).join(" / ")}</td>)}</tr></tbody></table></div>
@@ -58,14 +58,17 @@ export function TicketForecast({ input, defaults, festival, artists, onChange, o
       <div className="fields">
         <label>Already sold tickets<input key={`sold-${festival.tickets_sold.value}`} name="sold" type="number" min={0} required defaultValue={festival.tickets_sold.value ?? 0}/></label>
         <label>Ticket inventory<input key={`inventory-${festival.ticket_inventory.value}`} name="inventory" type="number" min={0} required defaultValue={festival.ticket_inventory.value ?? 0}/></label>
-        <label>Synthetic market population<input type="number" min={1} required value={input.market.population || ""} onChange={e=>setMarket("population",e.target.valueAsNumber || 0)} /></label>
+        <label>Market population<input type="number" min={1} required value={input.market.population || ""} onChange={e=>setMarket("population",e.target.valueAsNumber || 0)} /></label>
         <label>Festival country<input required pattern="[A-Za-z]{2}" maxLength={2} value={input.market.country} onChange={e=>setMarket("country",e.target.value.toUpperCase())}/></label>
         <label>Location<input required value={input.market.location} onChange={e=>setMarket("location",e.target.value)}/></label>
         {(["forecast_date","starts_on","ends_on"] as const).map((key,i)=><label key={key}>{["Forecast date","Festival start","Festival end"][i]}<input required type="date" value={input.market[key]} onChange={e=>setMarket(key,e.target.value)}/></label>)}
       </div>
-      <div className="two">{input.lineups.map((row,i)=><fieldset className="inset" key={row.name}><legend>{row.name}</legend>
-        {[...new Map([...defaults.artists,...artists].map(a=>[a.id,a])).values()].map(a=><label className="check" key={a.id}><input type="checkbox" checked={row.artist_ids.includes(a.id)} onChange={()=>toggle(i,a.id)}/><span><b>{a.name}</b><small>{a.context} · {a.status}</small></span></label>)}
-      </fieldset>)}</div>
+      <div className="two">{input.lineups.map((row,i)=>{
+        const pool=[...new Map([...defaults.artists,...artists].map(a=>[a.id,a])).values()];
+        return <fieldset className="inset" key={row.name}><legend>{row.name}</legend>
+          {pool.length===0?<p className="muted">No artists researched yet. <a href="#artists">Search and research artists</a> first.</p>:pool.map(a=><label className="check" key={a.id}><input type="checkbox" checked={row.artist_ids.includes(a.id)} onChange={()=>toggle(i,a.id)}/><span><b>{a.name}</b><small>{a.context} · {a.status}</small></span></label>)}
+        </fieldset>;
+      })}</div>
       <details><summary>Audience and conversion assumptions</summary><div className="fields">
         {(["baseline_interest","baseline_conversion","artist_conversion","show_up_rate","overlap_strength","scenario_spread"] as const).map(key=><label key={key}>{key.replaceAll("_"," ")} (%)<input type="number" min={0} max={100} step="any" value={Number((input.settings[key]*100).toFixed(4))} onChange={e=>setSetting(key,Number(e.target.value)/100)}/></label>)}
         <label>Interest model<select value={input.settings.interest_model} onChange={e=>setSetting("interest_model",e.target.value)}><option value="affinity_adjusted">Affinity adjusted</option><option value="independent">Conditional independence</option></select></label>

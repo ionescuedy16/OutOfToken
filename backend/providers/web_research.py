@@ -1,13 +1,15 @@
 import json
 import re
 from datetime import date
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import FiniteFloat, TypeAdapter, ValidationError
 
-from backend.models.contracts import Contract, DataSource, DataStatus, EventAppearance
+from backend.models.contracts import CatalogClaim, Contract, DataSource, DataStatus, EventAppearance
 from backend.models.research import Country, METRIC_UNITS, Metric
 from backend.providers.artists import normalize, observation, unique_strings
+from backend.providers.firecrawl import FirecrawlError
 from backend.providers.http import ProviderError, RequestBudget
 from backend.providers.website import MAX_PAGES
 
@@ -41,10 +43,19 @@ class ExtractedAppearance(Contract):
     excerpt: str
 
 
+class ExtractedClaim(Contract):
+    category: Literal["alias", "release", "collaboration", "chart_position", "popularity_trend", "social_indicator"]
+    value: str
+    url: str
+    excerpt: str
+    published_on: str | None
+
+
 class Extraction(Contract):
     observations: list[ExtractedObservation]
     labels: list[ExtractedLabels]
     appearances: list[ExtractedAppearance]
+    claims: list[ExtractedClaim]
 
 
 
@@ -61,17 +72,21 @@ def matches_number(number, excerpt):
 class WebResearchProvider:
     endpoint = "https://api.openai.com/v1/responses"
 
-    def __init__(self, http, website, key, model, extraction_model=None):
+    def __init__(self, http, website, key, model, extraction_model=None, firecrawl=None, base_url=None):
         self.http = http
         self.website = website
         self.key = key
         self.model = model
         self.extraction_model = extraction_model or model
+        self.firecrawl = firecrawl
+        if base_url:
+            self.endpoint = f"{base_url.strip().rstrip('/')}/responses"
+        self.host_key = urlsplit(self.endpoint).netloc or "api.openai.com"
 
     def _response(self, **body):
         try:
             data = json.loads(self.http.fetch(
-                "POST", self.endpoint, key="api.openai.com", timeout=40, attempts=1,
+                "POST", self.endpoint, key=self.host_key, timeout=40, attempts=1,
                 json={"model": self.model, "store": False, **body},
                 headers={"Authorization": f"Bearer {self.key}"},
             ))
@@ -81,14 +96,28 @@ class WebResearchProvider:
         except ValueError:
             raise ProviderError("Responses API returned invalid JSON") from None
 
-    def discover(self, artist):
+    def discover(self, artist, *, refresh=False, usage=None):
         domains = [host for host, policy in self.website.policies.items() if policy.allow_ai][:100]
         if not domains:
             return []
+        if self.firecrawl:
+            try:
+                run = self.firecrawl.research_artist(artist.name, country=artist.target_country,
+                                                    refresh=refresh, website=self.website, discovery_only=True)
+
+                if usage is not None:
+                    usage.update(run["usage"])
+                urls = run["discovered_urls"]
+                if urls:
+                    return urls
+            except FirecrawlError:
+                pass
         context = {
             "artist": artist.name, "artist_origin": artist.country, "festival_country": artist.target_country,
             "disambiguation": artist.disambiguation, "musicbrainz_id": artist.identifiers.get("musicbrainz"),
         }
+        if usage is not None:
+            usage["openai_discovery_requests"] = 1
         response = self._response(
             instructions=(
                 "Discover sources for the exact artist described by the input data. "
@@ -106,10 +135,10 @@ class WebResearchProvider:
                 urls.extend(source.get("url") for source in (output.get("action") or {}).get("sources", []))
         return unique_strings(urls)
 
-    def enrich(self, artist, *, refresh=False):
+    def enrich(self, artist, *, refresh=False, usage=None):
         budget = RequestBudget(24)
         pages, seen_urls, seen_content = {}, set(), set()
-        for source in self.discover(artist):
+        for source in self.discover(artist, refresh=refresh, usage=usage):
             if len(seen_urls) >= MAX_PAGES or budget.remaining == 0:
                 break
             try:
@@ -127,8 +156,13 @@ class WebResearchProvider:
             # Retain text around the first artist mention where possible.
             offset = max(0, position - 750)
             pages[page.url] = page.model_copy(update={"text": page.text[offset:offset + 5000]})
+
+        if usage is not None:
+            usage["approved_pages_with_evidence"] = len(pages)
         if not pages:
             return False
+        if usage is not None:
+            usage["openai_extraction_requests"] = 1
         result = self._response(
             model=self.extraction_model,
             instructions=(
@@ -142,6 +176,9 @@ class WebResearchProvider:
                 "For event metrics include the event name in geographic_scope. "
                 "For festival appearances quote text that names both the artist and the event. "
                 "Return an ISO date and ISO country code only when supported by the page. "
+                "For catalog claims include aliases, releases, collaborators, chart positions and described public trends "
+                "only when the artist and the exact claim value appear together in the excerpt. "
+                "Use published_on only for an explicitly labeled publication date. "
                 "Skip ambiguous identity, unsupported labels, and missing values."
             ),
             input=json.dumps({
@@ -170,6 +207,7 @@ class WebResearchProvider:
             page = pages.get(item.url)
             if (
                 page is None or not 1 <= len(item.excerpt) <= 500 or item.excerpt not in page.text
+                or normalize(artist.name) not in normalize(item.excerpt)
                 or item.unit != METRIC_UNITS[item.metric] or item.value < 0
                 or item.unit == "percent" and (item.value > 100 or not re.search(r"%|percent", item.excerpt, re.I))
                 or item.unit != "percent" and item.value % 1
@@ -234,4 +272,25 @@ class WebResearchProvider:
                 if source not in artist.sources:
                     artist.sources.append(source)
                 appearances_found = True
-        return bool(seen) or labels_found or appearances_found
+        claim_keys = set()
+        for item in extracted.claims[:25]:
+            page = pages.get(item.url)
+            if (page is None or not 1 <= len(item.excerpt) <= 500 or item.excerpt not in page.text
+                    or not 1 <= len(item.value.strip()) <= 160 or item.value not in item.excerpt
+                    or normalize(artist.name) not in normalize(item.excerpt)):
+                continue
+            key = (item.category, normalize(item.value), item.url)
+            if key in claim_keys:
+                continue
+            claim_keys.add(key)
+            source = DataSource(platform=urlsplit(page.url).hostname, url=page.url, label="Published artist evidence")
+            try:
+                published = date.fromisoformat(item.published_on) if item.published_on and item.published_on in page.text else None
+            except ValueError:
+                published = None
+            artist.catalog_claims.append(CatalogClaim(category=item.category, value=item.value, source=source,
+                                                      collected_at=page.retrieved_at, published_on=published,
+                                                      status=DataStatus.ESTIMATED, evidence=item.excerpt))
+            if source not in artist.sources:
+                artist.sources.append(source)
+        return bool(seen) or labels_found or appearances_found or bool(claim_keys)

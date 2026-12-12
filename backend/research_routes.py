@@ -2,8 +2,8 @@ from fastapi import APIRouter, HTTPException, Request
 
 from backend.models.contracts import HistoricalEvent
 from backend.models.research import (
-    ArtistCandidate, ArtistId, ArtistName, ArtistSearch, Country, ImportResult, ManualArtist,
-    ResearchRequest, ResearchResult,
+    ArtistCandidate, ArtistId, ArtistName, ArtistSearch, Country, EnrichmentJobResponse,
+    ImportResult, ManualArtist, MetricHistoryPoint, ProviderStatusResponse, ResearchRequest, ResearchResult,
 )
 from backend.providers.http import ProviderError
 from backend.services.artist_research import IdentitySelectionRequired, ResearchBusy
@@ -12,6 +12,10 @@ from backend.services.history import MAX_BYTES, read_history
 
 def build_research_router(service) -> APIRouter:
     router = APIRouter(prefix="/api")
+
+    @router.get("/providers/status")
+    def provider_status() -> ProviderStatusResponse:
+        return service.provider_status()
 
     @router.get("/artists/search")
     def search(name: ArtistName) -> ArtistSearch:
@@ -36,8 +40,17 @@ def build_research_router(service) -> APIRouter:
             raise HTTPException(422, detail="A valid artist name or ID is required") from None
         except ResearchBusy:
             raise busy_response() from None
-        except ProviderError:
-            raise HTTPException(503, detail="Artist metadata provider is temporarily unavailable") from None
+        except ProviderError as error:
+            status_map = {
+                "rate_limited": 429,
+                "auth_error": 502,
+                "subscription_restricted": 403,
+                "not_found": 404,
+                "timeout": 504,
+            }
+            code = status_map.get(error.category, 503)
+            detail = str(error) or "Artist metadata provider is temporarily unavailable"
+            raise HTTPException(code, detail=detail) from None
 
     @router.post("/artists/research")
     def run_research(body: ResearchRequest) -> ResearchResult:
@@ -48,6 +61,26 @@ def build_research_router(service) -> APIRouter:
         if body.artist_id is None:
             raise HTTPException(422, detail="Refresh requires an artist ID")
         return research(body, refresh=True)
+
+    @router.post("/artists/enrich", status_code=202)
+    def start_enrichment(body: ResearchRequest, refresh: bool = False) -> EnrichmentJobResponse:
+        return EnrichmentJobResponse.model_validate(service.start_enrichment_job(body, refresh=refresh))
+
+    @router.get("/artists/enrich/{job_id}")
+    def enrichment_status(job_id: str) -> EnrichmentJobResponse:
+        job = service.get_enrichment_job(job_id)
+        if job is None:
+            raise HTTPException(404, detail="Enrichment job not found")
+        return EnrichmentJobResponse.model_validate(job)
+
+    @router.get("/artists/history/{artist_id}")
+    def metric_history(artist_id: ArtistId, metric_name: str | None = None, limit: int = 120) -> list[MetricHistoryPoint]:
+        rows = service.store.get_metric_history(artist_id, metric_name=metric_name, limit=min(max(limit, 1), 500))
+        return [MetricHistoryPoint.model_validate(row) for row in rows]
+
+    @router.get("/artists/saved")
+    def saved_artists() -> list[dict]:
+        return service.saved_artists()
 
     @router.get("/artists/profile/{artist_id}")
     def cached_profile(artist_id: ArtistId, country: Country) -> ResearchResult:

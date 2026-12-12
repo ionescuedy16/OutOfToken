@@ -50,12 +50,55 @@ export interface ArtistSearch {
 }
 
 export interface ResearchResult {
+  collected_at?: string | null;
+  missing_fields?: string[];
+  conflicts?: Record<string, string[]>;
+  provider_usage?: Record<string, number | boolean>;
+  providers_used?: string[];
+  provider_errors?: Record<string, string>;
+  stale?: boolean;
   profile: ArtistProfile;
   cached: boolean;
   notices: string[];
 }
 
+export interface ProviderHealthItem {
+  provider: string;
+  configured: boolean;
+  active: boolean;
+  role: string;
+  circuit_state: string;
+  consecutive_failures: number;
+  last_error: string | null;
+  supported_metrics: string[];
+  required_env: string[];
+}
+
+export interface ProviderStatusResponse {
+  offline: boolean;
+  priority_order: string[];
+  providers: ProviderHealthItem[];
+}
+
+export interface MetricHistoryPoint {
+  artist_id: string;
+  provider: string;
+  metric_name: string;
+  raw_metric_name: string | null;
+  metric_value: number;
+  metric_unit: string;
+  geographic_scope: string;
+  geographic_identifier: string | null;
+  collected_at: string;
+  source_published_at: string | null;
+  source_url: string | null;
+  confidence: number | null;
+  data_type: string;
+}
+
 export interface ArtistProfile {
+  catalog_claims?: { category: string; value: string; source: DataSource; collected_at: string;
+    published_on: string | null; status: DataStatus; evidence: string }[];
   id: string;
   name: string;
   image?: { url: string; credit: string; rights: string } | null;

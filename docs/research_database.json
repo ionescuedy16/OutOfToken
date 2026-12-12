@@ -1,0 +1,156 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at": "2026-12-12T08:15:00Z",
+  "entries": [
+    {
+      "id": "cohen-2017-concert-sat",
+      "title": "(I Can Get) Satisfaction: Preference-Based Scheduling for Concert-Goers at Multi-venue Music Festivals",
+      "authors": [
+        "Eldan Cohen",
+        "Guoyu Huang",
+        "J. Christopher Beck"
+      ],
+      "year": 2017,
+      "venue": "International Conference on Principles and Practice of Constraint Programming / SAT-CP literature (University of Toronto TIDEL)",
+      "doi_or_url": "https://tidel.mie.utoronto.ca/pubs/concert_sat2017.pdf",
+      "methodology": "Partial MaxSAT and Constraint Programming (CP) formulations for personalized attendee itinerary scheduling with learned/stated preferences.",
+      "mathematical_formulation": "Binary decision variables x_i in {0,1} indicating attendance at show i. Hard constraints: no time overlap between attended shows, travel-time feasibility between consecutive venues (end_i + travel(v_i, v_j) <= start_j), and mandatory rest/food break windows. Soft clauses (MaxSAT) or objective terms (CP) maximize sum_i w_i * x_i plus preference/diversity bonuses.",
+      "optimization_objectives": [
+        "Maximize total personal utility / preference satisfaction of attended concerts",
+        "Respect travel-time feasibility between venues",
+        "Honor required rest/break periods"
+      ],
+      "constraints": [
+        "Pairwise non-overlap of attended shows",
+        "Inter-venue walking/travel time between consecutive shows",
+        "Mandatory rest/meal break intervals",
+        "Optional vs must-see concert constraints"
+      ],
+      "dataset_used": "Real-world large-scale multi-venue music festival timetables",
+      "reported_performance": "MaxSAT computed optimal personalized schedules in roughly 10 seconds on average on real-world multi-venue festival timetables.",
+      "limitations": "Addresses the individual attendee itinerary problem (fixed timetable, single person) rather than the organizer's multi-stage lineup assignment problem.",
+      "applicability_to_crowdos": "Directly applicable to CROWDOS's Personalized Attendee Scheduler (separate from Organizer Lineup Optimization). Exact branch-and-bound / CP / MaxSAT-style solver over the published timetable with stage-graph walking times and break constraints.",
+      "implementation_recommendations": "Implement a dedicated AttendeeScheduler service in backend/services/attendee_scheduler.py using exact weighted interval/branch-and-bound optimization with hard non-overlap, inter-stage walking time from FestivalGraph, mandatory break windows, must-see shows, and genre diversity bonus.",
+      "classification": {
+        "directly_supported": [
+          "Separation of personalized attendee scheduling from organizer lineup assignment",
+          "Hard non-overlap, inter-venue travel time, and rest break constraints",
+          "Preference-weighted utility maximization"
+        ],
+        "crowdos_adaptations": [
+          "Integrating CROWDOS FestivalGraph walking distances (meters / 72 m/min)",
+          "Adding genre diversity bonus and optional must-see locks"
+        ]
+      }
+    },
+    {
+      "id": "alcada-almeida-itor-13500",
+      "title": "A multi-objective model for publicly funded festival planning",
+      "authors": [
+        "Luís Alçada-Almeida",
+        "Nuno Sousa",
+        "João Coutinho-Rodrigues"
+      ],
+      "year": 2026,
+      "venue": "International Transactions in Operational Research (ITOR)",
+      "doi_or_url": "https://doi.org/10.1111/itor.13500",
+      "repository_url": "https://repositorioaberto.uab.pt/entities/publication/7089094b-21e9-4b3a-a293-10b65e37de21",
+      "methodology": "Multi-Objective Mixed-Integer Linear Programming (MO-MILP) generating non-dominated (Pareto-optimal) festival schedules.",
+      "mathematical_formulation": "Binary assignment variables x_{i,s,d,t} assigning artist/act i to stage s on day d at time slot t. Optimizes five competing objectives (financial cost/budget, logistical feasibility, artist renown/prestige, audience experience/attraction, organizational constraints) via Pareto frontier generation.",
+      "optimization_objectives": [
+        "Financial considerations (budget limits and costs)",
+        "Logistical feasibility",
+        "Artist renown and prestige",
+        "Optimal audience experience to encourage attendance",
+        "Organizational and multi-stage/multi-day balance"
+      ],
+      "constraints": [
+        "Multi-stage and multi-day assignment uniqueness",
+        "Stage availability and operational windows",
+        "Budget and logistical resource bounds"
+      ],
+      "dataset_used": "Real-world 5-day publicly funded cultural festival case study",
+      "reported_performance": "Successfully generated Pareto-optimal compromise schedules for a 5-day multi-stage festival.",
+      "limitations": "Focused on publicly funded cultural festivals rather than commercial music festivals with high-density crowd overlap and dynamic stage-to-stage migration.",
+      "applicability_to_crowdos": "Motivates explicit trade-off comparison across competing festival-planning objectives. CROWDOS applies its own crowd and itinerary models.",
+      "implementation_recommendations": "Compare feasible candidates using common metrics and disclose the search domain.",
+      "classification": {
+        "directly_supported": [
+          "Multi-objective formulation with explicit non-dominated Pareto solutions",
+          "Multi-stage, multi-day artist assignment with financial, logistical, and experience objectives"
+        ],
+        "crowdos_adaptations": [
+          "Commercial music festival crowd-overlap clash penalties and stage capacity utilization",
+          "Explicit genre diversity and artist exposure equity objectives",
+          "Strict refusal to fabricate financial costs when financial inputs are absent"
+        ]
+      },
+      "first_online_year": 2024
+    },
+    {
+      "id": "mavrotas-2009-augmecon",
+      "title": "Effective implementation of the epsilon-constraint method in Multi-Objective Mathematical Programming problems",
+      "authors": [
+        "George Mavrotas"
+      ],
+      "year": 2009,
+      "venue": "Applied Mathematics and Computation",
+      "doi_or_url": "https://doi.org/10.1016/j.amc.2009.03.037",
+      "methodology": "Augmented epsilon-constraint (AUGMECON) method for exact Pareto frontier generation in multi-objective integer/mixed-integer programming.",
+      "mathematical_formulation": "Optimizes primary objective f_1(x) subject to f_k(x) - s_k = e_k for k=2..p, adding small lexicographic slack reward eps * sum(s_k / r_k) to avoid weakly Pareto-optimal solutions.",
+      "optimization_objectives": [
+        "Generate exact non-dominated Pareto front including non-convex supported and unsupported solutions"
+      ],
+      "constraints": [
+        "Parametric epsilon bounds on secondary objectives"
+      ],
+      "dataset_used": "Multi-objective integer programming benchmark instances",
+      "reported_performance": "Avoids weakly efficient solutions and discovers non-convex Pareto points missed by pure weighted-sum scalarization.",
+      "limitations": "Grid resolution scales exponentially with the number of objectives (p > 4).",
+      "applicability_to_crowdos": "Candidate dominance filtering uses the general Pareto dominance definition. AUGMECON is a potential exact reference for a linearized formulation.",
+      "implementation_recommendations": "Benchmark an epsilon-constraint implementation before attaching any frontier coverage claim.",
+      "classification": {
+        "directly_supported": [
+          "Strict Pareto dominance filtering",
+          "Combining multiple scalarizations / epsilon bounds to cover the trade-off surface"
+        ],
+        "crowdos_adaptations": [
+          "CROWDOS filters the finite set of schedules returned by its searches."
+        ]
+      }
+    },
+    {
+      "id": "bertsimas-sim-2004-robustness",
+      "title": "The Price of Robustness",
+      "authors": [
+        "Dimitris Bertsimas",
+        "Melvyn Sim"
+      ],
+      "year": 2004,
+      "venue": "Operations Research",
+      "doi_or_url": "https://doi.org/10.1287/opre.1030.0065",
+      "methodology": "Budgeted uncertainty sets (Gamma-robustness) for linear and discrete optimization under uncertain parameters.",
+      "mathematical_formulation": "Each uncertain demand parameter d_i lies in [d_i_hat - delta_i, d_i_hat + delta_i], with at most Gamma parameters simultaneously taking worst-case deviations.",
+      "optimization_objectives": [
+        "Control the trade-off between nominal optimality and worst-case feasibility/robustness"
+      ],
+      "constraints": [
+        "Budgeted uncertainty set for demand/capacity parameters"
+      ],
+      "dataset_used": "Portfolio, network, and discrete optimization benchmarks",
+      "reported_performance": "Preserves tractability while providing probabilistic guarantees against constraint violation.",
+      "limitations": "Requires calibrated uncertainty intervals; interval widths depend on upstream data quality.",
+      "applicability_to_crowdos": "A benchmark method if bounded uncertainty sets and a suitable linear model become available. CROWDOS uses direct seeded scenario evaluation.",
+      "implementation_recommendations": "Attach scenario sensitivity ranges (conservative / expected / high-demand) and robustness stability flags to every optimized schedule.",
+      "classification": {
+        "directly_supported": [
+          "Evaluating discrete schedules against bounded demand uncertainty intervals",
+          "Explicitly surfacing the trade-off between nominal performance and worst-case capacity risk"
+        ],
+        "crowdos_adaptations": [
+          "Sensitivity multipliers are explicit synthetic scenarios. Monte Carlo summaries are conditional on configured distributions."
+        ]
+      }
+    }
+  ]
+}

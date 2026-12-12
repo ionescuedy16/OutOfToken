@@ -10,11 +10,11 @@ import httpx
 
 from backend.models.contracts import ArtistEvidence, DataStatus
 from backend.models.research import ManualArtist, ResearchRequest
-from backend.providers.artists import LastFMProvider, LocalDatasetProvider, ManualInputProvider, MusicBrainzProvider, TicketmasterProvider
+from backend.providers.artists import LastFMProvider, ListenBrainzProvider, LocalDatasetProvider, ManualInputProvider, MusicBrainzProvider, TicketmasterProvider
 from backend.providers.http import ProviderError, ProviderHttp, RequestBudget
 from backend.providers.web_research import Extraction, WebResearchProvider
 from backend.providers.website import PublicWebsiteProvider, SitePolicy, WebsitePage, public_address, robots_policy
-from backend.services.artist_research import ArtistResearchService, IdentitySelectionRequired, ResearchBusy, ROOT
+from backend.services.artist_research import ArtistResearchService, IdentitySelectionRequired, ResearchBusy, ROOT, build_artist_service
 from backend.services.history import read_history
 from backend.services.research_store import ResearchStore
 
@@ -31,12 +31,14 @@ class ResearchTests(TestCase):
         self.manual = ManualInputProvider(self.store)
         self.calls = []
 
-    def make_service(self, handler, *, lastfm=False, ticketmaster=False):
+    def make_service(self, handler, *, lastfm=False, ticketmaster=False, listenbrainz=False):
         def record(request):
             self.calls.append(request)
             return handler(request)
         http = ProviderHttp("CROWDOS-test", httpx.MockTransport(record))
         enrichers = []
+        if listenbrainz:
+            enrichers.append(("ListenBrainz", ListenBrainzProvider(http)))
         if lastfm:
             enrichers.append(("Last.fm", LastFMProvider(http, "test-secret")))
         if ticketmaster:
@@ -84,13 +86,75 @@ class ResearchTests(TestCase):
         self.assertIsInstance(item, ArtistEvidence)
         self.assertEqual(item.value, 12345)
         self.assertEqual(item.status, DataStatus.VERIFIED)
-        self.assertEqual(item.metric, "platform_listeners")
+        self.assertEqual(item.metric, "lastfm_listeners")
         self.assertEqual(item.geographic_scope, "Worldwide (Last.fm)")
         self.assertEqual(item.source.url.host, "www.last.fm")
         body = service.cached(request.artist_id, "RO").model_dump_json()
         self.assertNotIn("test-secret", body)
         self.assertIn("evidence_excerpt", body)
         self.assertEqual(profile.similar_artists, ["A Related Artist"])
+
+    def test_old_travis_scott_profile_collects_catalog_and_public_play_counts(self):
+        travis = "e4a51f17-a57b-47b1-b37b-f552d0f8e9e6"
+
+        def handler(request):
+            if request.url.host == "musicbrainz.org":
+                self.assertEqual(request.url.path, f"/ws/2/artist/{travis}")
+                self.assertIn("release-groups", request.url.params["inc"])
+                return httpx.Response(200, json={
+                    "id": travis, "name": "Travis Scott", "country": "US",
+                    "genres": [{"name": "hip hop"}],
+                    "aliases": [{"name": "Travi$ Scott"}],
+                    "release-groups": [{
+                        "id": OTHER, "title": "UTOPIA", "first-release-date": "2023-07-28",
+                        "artist-credit": [{"artist": {"id": travis, "name": "Travis Scott"}}],
+                    }],
+                })
+            self.assertEqual(request.url.host, "api.listenbrainz.org")
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.url.path, "/1/popularity/artist")
+            self.assertEqual(json.loads(request.content), {"artist_mbids": [travis]})
+            return httpx.Response(200, json=[
+                {"artist_mbid": travis, "total_user_count": 123, "total_listen_count": 456},
+            ])
+
+        def record(request):
+            self.calls.append(request)
+            return handler(request)
+        transport = ProviderHttp("CROWDOS-test", httpx.MockTransport(record))
+        with patch.dict("os.environ", {"CROWDOS_OFFLINE": "0"}, clear=True):
+            with patch("backend.services.artist_research.ProviderHttp", return_value=transport):
+                service = build_artist_service(self.store)
+        request = ResearchRequest(artist_id=f"mb:{travis}", country="RO")
+        key = service.profile_key(request.artist_id, request.country)
+        self.store.put("artist_profile", key, {"profile": {"id": request.artist_id, "name": "Travis Scott"}, "cached": False})
+        result = service.research(request)
+        self.assertFalse(result.cached)
+        self.assertEqual(result.profile.genres, ["hip hop"])
+        self.assertIn("UTOPIA", [claim.value for claim in result.profile.catalog_claims])
+        self.assertEqual(result.profile.metrics["listenbrainz_platform_listeners"].value, 123)
+        self.assertEqual(result.profile.metrics["listenbrainz_platform_playcount"].value, 456)
+        self.assertEqual(result.profile.metrics["listenbrainz_platform_listeners"].geographic_scope,
+                         "Worldwide ListenBrainz contributors")
+        self.assertNotIn("platform_listeners", result.missing_fields)
+        self.assertIn("geographic_audience_share", result.missing_fields)
+        self.assertTrue(service.research(request).cached)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_listenbrainz_no_data_or_wrong_identity_keeps_metrics_unavailable(self):
+        for artist_id, count in ((MBID, None), (OTHER, 123)):
+            with self.subTest(artist_id=artist_id):
+                def handler(request):
+                    if request.url.host == "musicbrainz.org":
+                        return httpx.Response(200, json={"id": MBID, "name": "Same Name"})
+                    return httpx.Response(200, json=[
+                        {"artist_mbid": artist_id, "total_user_count": count, "total_listen_count": count},
+                    ])
+                service = self.make_service(handler, listenbrainz=True)
+                with patch("backend.providers.http.time.sleep"):
+                    result = service.research(ResearchRequest(artist_id=f"mb:{MBID}", country="RO"), refresh=True)
+                self.assertIsNone(result.profile.metrics["platform_listeners"].value)
+                self.assertIn("platform_listeners", result.missing_fields)
 
     def test_live_homonyms_are_not_automatically_selected(self):
         records = [
@@ -230,7 +294,7 @@ class WebsiteTests(TestCase):
                 ]})
             extracted = {
                 "observations": [correct, {**correct, "value": 43}, {**correct, "url": "https://elsewhere.test/"}],
-                "labels": [], "appearances": [],
+                "labels": [], "appearances": [], "claims": [],
             }
             return httpx.Response(200, json={"output": [{"type": "message", "content": [
                 {"type": "output_text", "text": json.dumps(extracted)},

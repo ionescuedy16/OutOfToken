@@ -7,7 +7,12 @@ from backend.models.contracts import ArtistImage, ArtistProfile, Contract, DataS
 
 Country = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[a-zA-Z]{2}$")]
 ArtistName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-ArtistId = Annotated[str, StringConstraints(pattern=r"^(mb:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(demo|manual):[a-z0-9-]{1,60})$")]
+ArtistId = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^((mb|sc):[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|cm:[0-9]{1,18}|sp:[A-Za-z0-9]{10,40}|(demo|manual):[a-z0-9-]{1,60})$"
+    ),
+]
 TicketmasterId = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 
 
@@ -36,7 +41,63 @@ class ResearchRequest(Contract):
 class ResearchResult(Contract):
     profile: ArtistProfile
     cached: bool
+    stale: bool = False
+    pipeline_revision: int = 0
+    collected_at: AwareDatetime | None = None
+    missing_fields: list[str] = Field(default_factory=list)
+    conflicts: dict[str, list[str]] = Field(default_factory=dict)
+    provider_usage: dict[str, int | bool] = Field(default_factory=dict)
+    providers_used: list[str] = Field(default_factory=list)
+    provider_errors: dict[str, str] = Field(default_factory=dict)
     notices: list[str] = Field(default_factory=list)
+
+
+class ProviderHealthItem(Contract):
+    provider: str
+    configured: bool
+    active: bool
+    role: str
+    circuit_state: str = "closed"
+    consecutive_failures: int = 0
+    last_error: str | None = None
+    supported_metrics: list[str] = Field(default_factory=list)
+    required_env: list[str] = Field(default_factory=list)
+
+
+class ProviderStatusResponse(Contract):
+    offline: bool
+    priority_order: list[str]
+    providers: list[ProviderHealthItem]
+
+
+class EnrichmentJobResponse(Contract):
+    job_id: str
+    artist_id: str
+    country: Country
+    state: Literal["pending", "searching", "collecting", "verifying", "completed", "partially_completed", "failed"]
+    progress_detail: str | None = None
+    providers_attempted: list[str] = Field(default_factory=list)
+    providers_succeeded: list[str] = Field(default_factory=list)
+    errors: dict[str, str] = Field(default_factory=dict)
+    created_at: str
+    updated_at: str
+
+
+class MetricHistoryPoint(Contract):
+    artist_id: str
+    provider: str
+    metric_name: str
+    raw_metric_name: str | None = None
+    metric_value: FiniteFloat
+    metric_unit: str
+    geographic_scope: str
+    geographic_identifier: str | None = None
+    collected_at: str
+    source_published_at: str | None = None
+    source_url: str | None = None
+    confidence: FiniteFloat | None = None
+    data_type: str
+    metadata: dict[str, object] = Field(default_factory=dict)
 
 
 class OrganizerMetric(Contract):

@@ -5,7 +5,7 @@ from unittest import TestCase
 from pydantic import ValidationError
 
 from backend.models.contracts import DataStatus, FestivalConfiguration, StageUpdate
-from backend.services.festival_state import FestivalStore
+from backend.services.festival_state import FestivalStore, ROOT
 
 
 class FestivalStateTests(TestCase):
@@ -13,7 +13,17 @@ class FestivalStateTests(TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "festival.json"
-        self.store = FestivalStore(self.path)
+        self.store = FestivalStore(self.path, seed=ROOT / "data" / "festival_demo.json")
+
+    def test_empty_default_workspace_has_no_demo_data(self):
+        clean_store = FestivalStore(self.path)
+        festival = clean_store.read()
+        self.assertEqual(festival.configuration_status, DataStatus.USER_PROVIDED)
+        self.assertEqual(festival.tickets_sold.value, 0)
+        self.assertEqual(festival.ticket_inventory.value, 0)
+        self.assertEqual(len(festival.stages), 3)
+        self.assertTrue(all(s.capacity.value == 0 for s in festival.stages))
+        self.assertFalse(self.path.exists())
 
     def test_seed_contains_three_stages_and_demo_ticket_observations(self):
         festival = self.store.read()
@@ -36,8 +46,8 @@ class FestivalStateTests(TestCase):
         self.assertEqual(stage.map_y.status, DataStatus.USER_PROVIDED)
         self.assertEqual(stage.map_x, original.stages[0].map_x)
         self.assertEqual(updated.tickets_sold, original.tickets_sold)
-        self.assertEqual(FestivalStore(self.path).read(), updated)
-        self.assertEqual(self.store.seed, FestivalStore(self.path).seed)
+        self.assertEqual(FestivalStore(self.path, seed=ROOT / "data" / "festival_demo.json").read(), updated)
+        self.assertEqual(self.store.seed, FestivalStore(self.path, seed=ROOT / "data" / "festival_demo.json").seed)
 
     def test_unknown_stage_leaves_seed_unchanged(self):
         update = StageUpdate(name="Missing", capacity=10, map_x=0, map_y=0)

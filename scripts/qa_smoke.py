@@ -57,8 +57,8 @@ def check(client):
 
     html = client.get("/")
     html.raise_for_status()
-    assert "<title>CROWDOS</title>" in html.text
-    for module in ("App.tsx", "ArtistResearch.tsx", "TicketForecast.tsx", "CrowdSimulation.tsx", "Copilot.tsx"):
+    assert "<title>CROWDOS" in html.text and "<div id=\"root\"></div>" in html.text
+    for module in ("App.tsx", "ArtistResearch.tsx", "TicketForecast.tsx", "CrowdSimulation.tsx", "Copilot.tsx", "ParetoOptimizer.tsx"):
         response = client.get(f"/src/{module}")
         assert response.is_success and SECRET not in response.text and "OPENAI_API_KEY" not in response.text
 
@@ -103,6 +103,14 @@ def check(client):
         for frame in data["frames"]:
             assert abs(sum(frame["zone_population"].values()) + frame["on_paths"] - frame["onsite"]) < 1e-6
             assert abs(frame["onsite"] + frame["waiting_to_arrive"] + frame["departed"] - attendance[frame["day"]]) < 1e-6
+    request = {"forecast": forecast, "crowd": {"agent_count": 1000, "seed": 42}}
+    optimized = post("/api/optimization/pareto", {"simulation": request})["pareto"]
+    recommended = next(item for item in optimized["pareto_front"] if item["profile"] == optimized["recommended_profile"])
+    assert recommended["monte_carlo"]["trials"] == 256 and recommended["occupancy"]["time_series"]
+    validation = post("/api/optimization/validate", {"simulation": request, "schedule": recommended["schedule"]})
+    assert validation["is_feasible"] and validation["objective_metrics"] == recommended["validation"]["objective_metrics"]
+    bad_schedule = post("/api/optimization/validate", {"simulation": request, "schedule": []})
+    assert not bad_schedule["is_feasible"] and bad_schedule["hard_constraint_violations"][0]["code"] == "missing_performance"
     context = {"forecast":forecast,"lineup_index":0}
     brief = post("/api/copilot/ask", {**context, "question":"Compare lineup drafts"})
     assert brief["mode"] == "deterministic_fallback" and "compare_lineups" in brief["trace"]
@@ -111,7 +119,7 @@ def check(client):
     assert client.post("/api/copilot/apply", json={**context,"token":proposal["token"],"confirmed":False}).status_code == 409
     assert post("/api/copilot/apply", {**context,"token":proposal["token"],"confirmed":True})["artist_ids"]
     assert client.get("/api/health").is_success
-    print("PASS: live offline festival, artist/source labels, identity conflict, forecast/affinity, inventory, scheduling, crowd conservation, Copilot, confirmation and frontend asset checks")
+    print("PASS: live offline festival, artist/source labels, identity conflict, forecast/affinity, inventory, scheduling, independent validation, seeded demand, crowd conservation, Copilot, confirmation and frontend asset checks")
 
 
 def main():

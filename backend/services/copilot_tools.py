@@ -63,7 +63,7 @@ class PlanningTools:
             *self.current, *context.candidate_ids, *context.forecast.candidate_artist_ids,
             *(id for row in context.forecast.lineups for id in row.artist_ids),
         ])
-        if any(id.startswith("demo:") for id in pool):
+        if self.research.demo is not None and any(id.startswith("demo:") for id in pool):
             pool.update(dict.fromkeys(item.id for item in forecasts.defaults().artists))
         for id in list(pool)[:32]:
             try:

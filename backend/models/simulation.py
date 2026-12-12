@@ -23,6 +23,10 @@ class TimeWindow(Contract):
         return self
 
 
+class StageWindow(TimeWindow):
+    stage_id: Label
+
+
 class PerformanceInput(Contract):
     id: PerformanceId
     artist_id: ArtistId
@@ -49,6 +53,7 @@ class StageDistance(Contract):
 class SchedulePlan(Contract):
     day_count: Day
     operating_hours: list[TimeWindow] = Field(min_length=1, max_length=21)
+    stage_hours: list[StageWindow] = Field(default_factory=list, max_length=112)
     performances: list[PerformanceInput] = Field(min_length=1, max_length=20)
     fixed: list[PlacementInput] = Field(default_factory=list, max_length=20)
     original: list[PlacementInput] | None = Field(default=None, max_length=20)
@@ -70,6 +75,8 @@ class SchedulePlan(Contract):
             windows = sorted((w.start_minute, w.end_minute) for w in self.operating_hours if w.day == day)
             if any(a[1] > b[0] for a, b in zip(windows, windows[1:])):
                 raise ValueError("Operating windows must not overlap")
+        if any(window.day > self.day_count for window in self.stage_hours):
+            raise ValueError("Stage operating windows must fall within the model days")
         if any(window.day > self.day_count for item in self.performances for window in item.availability):
             raise ValueError("Availability must fall within the model days")
         if len({item.performance_id for item in self.fixed}) != len(self.fixed) or any(

@@ -2,7 +2,8 @@
 
 | Provider | Activation and data | Evidence boundaries |
 | --- | --- | --- |
-| MusicBrainz | Keyless artist search and lookup. Set CROWDOS_RESEARCH_CONTACT to a reachable project address. | Stable MBID, artist name, country when available, entity type and disambiguation. Core data only. The identity status confirms the selected record from the API. Each metric has its own status. |
+| MusicBrainz | Keyless artist search and lookup. Set CROWDOS_RESEARCH_CONTACT to a reachable project address. | Stable MBID, identity fields, public genre tags, aliases, a bounded sample of album and EP release groups, and co-credits. Community catalog metadata uses its own source labels. |
+| ListenBrainz | Keyless artist popularity lookup by verified MBID. | Cumulative submitted plays and unique listeners in the ListenBrainz community. Used as profile evidence. [Popularity API](https://listenbrainz.readthedocs.io/en/latest/users/api/popularity.html) |
 | Last.fm | LASTFM_API_KEY and CROWDOS_LASTFM_APPROVED=1 after reviewing the API terms and obtaining any required authorization. | Matches by MBID and checks that the returned MBID is identical. Listener and play counts are global Last.fm snapshot fields. Tags and similar artist labels are Last.fm metadata. |
 | Ticketmaster | TICKETMASTER_API_KEY and CROWDOS_TICKETMASTER_APPROVED=1 after authorization. Supply a known Discovery attraction ID through the organizer endpoint. | Reads listings by attraction ID and festival country. The listing must include the same attraction and matching venue country. Identity linkage is organizer-provided. Listings give event and venue information. |
 | Official Responses web search | OPENAI_API_KEY, OPENAI_MODEL and CROWDOS_SITE_POLICIES with explicit AI permissions. | Discovers URLs within approved domains. Uses at most four hosted tool calls. The extractor reads a bounded set of downloaded excerpts without tools. Its findings require review and are tagged ESTIMATED. |

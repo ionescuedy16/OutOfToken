@@ -1,0 +1,285 @@
+"""Organizer optimization, timetable validation, and provider research endpoints."""
+
+import json
+import os
+from datetime import timedelta
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException
+from pydantic import Field, FiniteFloat
+
+from backend.models.contracts import Contract
+from backend.models.research import Country, ResearchRequest
+from backend.models.simulation import ScheduledPerformance, SimulationRequest
+from backend.providers.firecrawl import FirecrawlClient, FirecrawlConfigError, FirecrawlError
+from backend.providers.http import ProviderError
+from backend.services.affinity import explain_pair_overlap
+from backend.services.artist_research import ResearchBusy
+from backend.services.attendee_scheduler import (
+    AttendeePreferences, InfeasibleAttendeeSchedule, TimetableShow, solve_attendee_itinerary,
+)
+from backend.services.crowd_simulation import CrowdSimulation, cohort_for
+from backend.services.festival_graph import build_graph
+from backend.services.festival_state import ROOT
+from backend.services.forecast_service import UnknownForecastArtists
+from backend.services.multi_objective_optimizer import MultiObjectiveOptimizer, ObjectivePriorities
+from backend.services.optimization_critique import critique_optimization_request, explain_strategy_with_model
+from backend.services.schedule_objectives import ScheduleObjectives
+from backend.services.schedule_validation import (
+    include_budget_validation, include_simulated_capacity, preferred_demand_peaks, validate_schedule,
+)
+from backend.services.scheduling import InfeasibleSchedule, Scheduler
+from backend.services.simulation_service import default_plan
+
+
+class PrioritiesPayload(Contract):
+    audience_satisfaction: float = Field(default=0.30, ge=0.0, le=10.0)
+    audience_distribution: float = Field(default=0.25, ge=0.0, le=10.0)
+    artist_exposure: float = Field(default=0.15, ge=0.0, le=10.0)
+    genre_diversity: float = Field(default=0.15, ge=0.0, le=10.0)
+    operational_feasibility: float = Field(default=0.15, ge=0.0, le=10.0)
+    financial_performance: float = Field(default=0.0, ge=0.0, le=10.0)
+
+
+Fee = Annotated[FiniteFloat, Field(ge=0, le=1_000_000_000_000)]
+
+
+class CostInputs(Contract):
+    artist_costs: dict[str, Fee] = Field(default_factory=dict, max_length=20)
+    budget_limit: Fee | None = None
+
+
+class ParetoOptimizationRequest(CostInputs):
+    simulation: SimulationRequest
+    user_goal: str = Field(default="", max_length=400)
+    priorities: PrioritiesPayload = Field(default_factory=PrioritiesPayload)
+
+
+class ValidationRequest(CostInputs):
+    simulation: SimulationRequest
+    schedule: list[ScheduledPerformance] = Field(max_length=40)
+
+
+class AttendeeShowInput(Contract):
+    performance_id: str
+    artist_id: str
+    artist_name: str
+    stage_id: str
+    day: int = Field(ge=1, le=7)
+    start_minute: int = Field(ge=0, le=1439)
+    end_minute: int = Field(ge=1, le=1440)
+    genres: list[str] = Field(default_factory=list)
+
+
+class AttendeeItineraryRequest(Contract):
+    shows: list[AttendeeShowInput] = Field(min_length=1, max_length=200)
+    artist_weights: dict[str, float] = Field(default_factory=dict)
+    must_see_artist_ids: list[str] = Field(default_factory=list)
+    min_break_minutes: int = Field(default=20, ge=0, le=180)
+    max_continuous_minutes: int = Field(default=180, ge=30, le=720)
+    diversity_weight: float = Field(default=0.15, ge=0.0, le=2.0)
+
+
+class FirecrawlResearchRequest(Contract):
+    artist_name: str = Field(min_length=1, max_length=120)
+    country: Country | None = None
+    max_pages: int = Field(default=3, ge=1, le=6)
+    refresh: bool = False
+
+
+def build_optimization_router(store, forecasts, research_store, critique_model=None) -> APIRouter:
+    router = APIRouter(prefix="/api", tags=["optimization"])
+
+    def prepare(sim_req, *, require_venue=False):
+        festival = store.read()
+        if sim_req.lineup_index >= len(sim_req.forecast.lineups):
+            raise HTTPException(status_code=400, detail="Selected lineup_index is out of range")
+        lineup = sim_req.forecast.lineups[sim_req.lineup_index]
+        forecast_days = (sim_req.forecast.market.ends_on - sim_req.forecast.market.starts_on).days + 1
+        if not lineup.artist_ids or (sim_req.plan is None and forecast_days > 7):
+            raise HTTPException(status_code=422, detail="Provide a lineup and a one- to seven-day plan.")
+        plan = sim_req.plan or default_plan(lineup, forecast_days)
+        if plan.day_count > forecast_days or {p.artist_id for p in plan.performances} != set(lineup.artist_ids):
+            raise HTTPException(status_code=422, detail="Plan days and artists must match the selected festival lineup.")
+        if require_venue:
+            if not any((stage.capacity.value or 0) > 0 for stage in festival.stages):
+                raise HTTPException(status_code=422, detail={
+                    "code": "stage_capacity_required",
+                    "message": "Enter a capacity above zero for at least one stage in Data Sources → Venue configuration.",
+                })
+            if not festival.ticket_inventory.value:
+                raise HTTPException(status_code=422, detail={
+                    "code": "ticket_inventory_required",
+                    "message": "Set the festival's maximum ticket inventory in Ticket Forecast to model audience demand.",
+                })
+
+        research_results = []
+        ids = {*sim_req.forecast.candidate_artist_ids, *sim_req.forecast.committed_artist_ids}
+        for entry in sim_req.forecast.lineups:
+            ids.update(entry.artist_ids)
+        for aid in sorted(ids):
+            try:
+                research = forecasts.research.research(ResearchRequest(artist_id=aid, country=sim_req.forecast.market.country))
+                research_results.append(research.model_dump(mode="json"))
+            except (ProviderError, ResearchBusy, KeyError) as exc:
+                research_results.append({"artist_id": aid, "error": type(exc).__name__})
+        try:
+            comparison = forecasts.compare(sim_req.forecast, festival=festival)
+            graph = build_graph(festival, plan.stage_distances)
+        except UnknownForecastArtists as exc:
+            raise HTTPException(status_code=422, detail={"missing_artist_ids": exc.ids, "research": research_results}) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        scenario = comparison.scenarios[sim_req.lineup_index]
+        artists = sorted(scenario.artist_ids)
+        cohort = cohort_for(scenario, artists, plan, sim_req.crowd)
+        return plan, graph, comparison, artists, cohort, research_results
+
+    def observe(sim_req, graph, plan, artists, cohort, start_date, schedule):
+        settings = sim_req.crowd.model_copy(update={"tracked_agents": 0})
+        model = CrowdSimulation(graph, plan, settings, cohort, artists, start_date)
+        metrics, frames = model.simulate(schedule)
+        return {
+            "basis": "Synthetic attendee movement simulation",
+            "peaks": metrics.stage_peak_population,
+            "time_series": [{"day": frame.day, "minute": frame.minute, "occupancy": {
+                stage: frame.zone_population[stage] for stage in metrics.stage_peak_population
+            }} for frame in frames],
+            "preferred_visits": metrics.preferred_performances_attended,
+            "mean_walking_minutes": metrics.mean_walking_minutes,
+        }
+
+    @router.post("/optimization/validate")
+    def check_proposed(req: ValidationRequest) -> dict:
+        plan, graph, comparison, artists, cohort, _ = prepare(req.simulation)
+        structural = validate_schedule(plan, graph, req.schedule)
+        if structural["hard_constraint_violations"]:
+            return structural
+
+        peaks = preferred_demand_peaks(graph, req.schedule, cohort, artists)
+        try:
+            scheduler = Scheduler(plan, graph, comparison, artists, cohort)
+        except (InfeasibleSchedule, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        genres = {}
+        for artist in artists:
+            profile = forecasts.profile(artist, req.simulation.forecast.market.country)
+            genres[artist] = profile.genres + profile.subgenres
+        evaluator = ScheduleObjectives(scheduler, cohort, genres)
+        values = evaluator.evaluate({slot.performance_id: scheduler.make(slot) for slot in req.schedule})
+        report = validate_schedule(
+            plan, graph, req.schedule, capacity_peaks=peaks,
+            objective_metrics={key: value for key, value in values.items() if key != "diagnostics"},
+        )
+        occupancy = observe(req.simulation, graph, plan, artists, cohort, comparison.market.starts_on, req.schedule)
+        include_simulated_capacity(report, graph, occupancy["peaks"])
+        include_budget_validation(report, [slot.artist_id for slot in req.schedule], req.artist_costs, req.budget_limit)
+        return report
+
+    @router.post("/optimization/pareto")
+    def run_pareto_optimization(req: ParetoOptimizationRequest) -> dict:
+        if not any((req.priorities.audience_satisfaction, req.priorities.audience_distribution,
+                    req.priorities.artist_exposure, req.priorities.genre_diversity)):
+            raise HTTPException(status_code=422, detail="Choose a positive weight for at least one scheduling objective.")
+        sim_req = req.simulation
+        plan, graph, comparison, artists, cohort, research_results = prepare(sim_req, require_venue=True)
+        lineup = sim_req.forecast.lineups[sim_req.lineup_index]
+        try:
+            scheduler = Scheduler(plan, graph, comparison, artists, cohort)
+            original = scheduler.original()
+        except (InfeasibleSchedule, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        genres, profiles = {}, []
+        for artist in artists:
+            try:
+                profile = forecasts.profile(artist, sim_req.forecast.market.country)
+            except KeyError:
+                continue
+            genres[artist] = profile.genres + profile.subgenres
+            profiles.append(profile)
+        priorities = ObjectivePriorities(**req.priorities.model_dump())
+        optimizer = MultiObjectiveOptimizer(
+            scheduler, cohort=cohort, seed=sim_req.crowd.seed,
+            observer=lambda schedule: observe(sim_req, graph, plan, artists, cohort, comparison.market.starts_on, schedule),
+            artist_genres=genres, artist_costs=req.artist_costs, budget_limit=req.budget_limit,
+        )
+        pareto = optimizer.generate_pareto_front(original, custom_priorities=priorities)
+        critique = critique_optimization_request(
+            user_goal=req.user_goal, requested_priorities=priorities, pareto_result=pareto,
+            data_completeness=comparison.diagnostics.mean_pair_feature_completeness,
+        )
+        if critique_model:
+            goal_prompt = req.user_goal.strip() or "Analyze the optimized schedule trade-offs, crowd distribution, and real artist demand."
+            critique["ai_analysis"] = explain_strategy_with_model(critique_model, goal_prompt, critique)
+
+        indices = {artist.id: i for i, artist in enumerate(comparison.affinity.artists)}
+        overlaps = []
+        for i, left in enumerate(profiles):
+            for right in profiles[i + 1:]:
+                if left.id in indices and right.id in indices:
+                    cell = comparison.affinity.matrix[indices[left.id]][indices[right.id]]
+                    overlaps.append(explain_pair_overlap(left, right, cell))
+        return {
+            "lineup": lineup.name,
+            "research": research_results,
+            "affinity": comparison.affinity.model_dump(mode="json"),
+            "stages": [{"id": z.id, "name": z.name, "modeled_capacity": z.modeled_capacity}
+                       for z in graph.zones if z.kind == "stage"],
+            "day_dates": [{"day": d + 1, "date": (sim_req.forecast.market.starts_on + timedelta(days=d)).isoformat()}
+                          for d in range(plan.day_count)],
+            "pareto": pareto,
+            "critique": critique,
+            "overlap_explanations": overlaps,
+            "data_completeness": comparison.diagnostics.mean_pair_feature_completeness,
+        }
+
+    @router.post("/optimization/attendee-itinerary")
+    def run_attendee_itinerary(req: AttendeeItineraryRequest) -> dict:
+        graph = build_graph(store.read(), [])
+        stages = [z.id for z in graph.zones if z.kind == "stage"]
+        distances = {(a, b): float(graph.distance[graph.index[a], graph.index[b]])
+                     for a in stages for b in stages if a != b}
+        shows = [
+            TimetableShow(
+                performance_id=s.performance_id, artist_id=s.artist_id, artist_name=s.artist_name,
+                stage_id=s.stage_id, day=s.day, start_minute=s.start_minute, end_minute=s.end_minute,
+                genres=tuple(g.lower().strip() for g in s.genres if g.strip()),
+            ) for s in req.shows
+        ]
+        preferences = AttendeePreferences(
+            artist_weights=req.artist_weights, must_see_artist_ids=tuple(req.must_see_artist_ids),
+            min_break_minutes=req.min_break_minutes, max_continuous_minutes=req.max_continuous_minutes,
+            diversity_weight=req.diversity_weight,
+        )
+        try:
+            return solve_attendee_itinerary(shows, preferences, distances)
+        except InfeasibleAttendeeSchedule as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    firecrawl = FirecrawlClient(store=research_store)
+
+    @router.post("/research/firecrawl")
+    def run_firecrawl_research(req: FirecrawlResearchRequest) -> dict:
+        if os.getenv("CROWDOS_OFFLINE") == "1":
+            raise HTTPException(status_code=503, detail="Offline mode disables Firecrawl. Live research requires FIRECRAWL_API_KEY.")
+        try:
+            return firecrawl.research_artist(
+                req.artist_name, country=req.country, max_pages=req.max_pages, refresh=req.refresh,
+                website=forecasts.research.web.website if forecasts.research.web else None,
+            )
+        except FirecrawlConfigError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except FirecrawlError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @router.get("/research/scientific-database")
+    def get_scientific_database() -> dict:
+        db_file = ROOT / Path("docs/research_database.json")
+        if not db_file.exists():
+            raise HTTPException(status_code=404, detail="Scientific research database not found")
+        return json.loads(db_file.read_text(encoding="utf-8"))
+
+    return router

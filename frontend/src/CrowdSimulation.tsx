@@ -85,8 +85,8 @@ function CanvasMap({ data, frames, minute, heat, mode }: {data:Comparison; frame
     const zones=new Map(data.zones.map(z=>[z.id,z]));
     const artists=new Map(data[mode].schedule.map(s=>[s.performance_id,s.artist_name]));
     const next=new Map(b.points.map(p=>[p.id,p]));
-    ctx.fillStyle="#091524";ctx.fillRect(0,0,W,H);
-    ctx.strokeStyle="#162b40";ctx.lineWidth=1;
+    ctx.fillStyle="#ede9e0";ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle="#d6d0c3";ctx.lineWidth=1;
     for(let i=0;i<=12;i++){
       const n=i/12;
       for(const line of [[project(0,n),project(1,n)],[project(n,0),project(n,1)]]){
@@ -96,7 +96,7 @@ function CanvasMap({ data, frames, minute, heat, mode }: {data:Comparison; frame
     for(const path of data.paths){
       const start=zones.get(path.start_zone),end=zones.get(path.end_zone);
       if(!start||!end)continue;
-      ctx.strokeStyle="#31586a";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(...project(start.x,start.y));ctx.lineTo(...project(end.x,end.y));ctx.stroke();
+      ctx.strokeStyle="#8b8579";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(...project(start.x,start.y));ctx.lineTo(...project(end.x,end.y));ctx.stroke();
     }
     for(const zone of data.zones){
       const [x,y]=project(zone.x,zone.y);const pop=a.zone_population[zone.id]??0;
@@ -104,11 +104,11 @@ function CanvasMap({ data, frames, minute, heat, mode }: {data:Comparison; frame
       if(heat && pop>0){
         const radius=30+Math.min(88,Math.sqrt(pop)*.6);
         const glow=ctx.createRadialGradient(x,y,0,x,y,radius);
-        glow.addColorStop(0,ratio>1?"#ff976b9a":"#7d5cff98");glow.addColorStop(1,"#7d5cff00");
+        glow.addColorStop(0,ratio>1?"rgba(194,59,38,0.45)":"rgba(31,74,66,0.38)");glow.addColorStop(1,"rgba(31,74,66,0)");
         ctx.fillStyle=glow;ctx.fillRect(x-radius,y-radius,2*radius,2*radius);
       }
     }
-    ctx.fillStyle="#74f2e7";
+    ctx.fillStyle="#1f4a42";
     const onEdge = (p:{x:number;y:number}, q:{x:number;y:number}, s:Zone, t:Zone) => {
       const dx=t.x-s.x,dy=t.y-s.y,len=dx*dx+dy*dy;
       if(len<1e-10)return false;
@@ -130,17 +130,17 @@ function CanvasMap({ data, frames, minute, heat, mode }: {data:Comparison; frame
       const [x,y]=project(z.x,z.y);const live=artists.get(a.active_performances[z.id]);const stage=z.kind==="stage";
       const pop=a.zone_population[z.id]??0;const ratio=z.modeled_capacity?pop/z.modeled_capacity:0;
       if(stage){
-        ctx.fillStyle="#203649";ctx.fillRect(x-25,y-22,50,24);
-        ctx.fillStyle="#102535";ctx.beginPath();ctx.moveTo(x-25,y-22);ctx.lineTo(x-13,y-36);ctx.lineTo(x+37,y-36);ctx.lineTo(x+25,y-22);ctx.closePath();ctx.fill();
-        ctx.strokeStyle=live?"#69f1e4":"#618899";ctx.lineWidth=2;ctx.strokeRect(x-25,y-22,50,24);
-        ctx.fillStyle="#344457";ctx.fillRect(x-25,y+7,50,3);
-        ctx.fillStyle=ratio>1?"#ffad88":"#65eddc";ctx.fillRect(x-25,y+7,50*Math.min(1,ratio),3);
+        ctx.fillStyle="#242420";ctx.fillRect(x-25,y-22,50,24);
+        ctx.fillStyle="#3a3934";ctx.beginPath();ctx.moveTo(x-25,y-22);ctx.lineTo(x-13,y-36);ctx.lineTo(x+37,y-36);ctx.lineTo(x+25,y-22);ctx.closePath();ctx.fill();
+        ctx.strokeStyle=live?"#c23b26":"#6b6860";ctx.lineWidth=2;ctx.strokeRect(x-25,y-22,50,24);
+        ctx.fillStyle="#d4cec0";ctx.fillRect(x-25,y+7,50,4);
+        ctx.fillStyle=ratio>1?"#c23b26":"#1f4a42";ctx.fillRect(x-25,y+7,50*Math.min(1,ratio),4);
       }else{
-        ctx.fillStyle="#172f43";ctx.fillRect(x-10,y-10,20,20);
-        ctx.strokeStyle="#879cbf";ctx.strokeRect(x-10,y-10,20,20);
+        ctx.fillStyle="#ffffff";ctx.fillRect(x-10,y-10,20,20);
+        ctx.strokeStyle="#4e4c46";ctx.lineWidth=1.5;ctx.strokeRect(x-10,y-10,20,20);
       }
-      ctx.textAlign="center";ctx.font="600 15px system-ui";ctx.fillStyle="#eaf7ff";ctx.fillText(z.name,x,y+(stage?30:30));
-      ctx.font="13px system-ui";ctx.fillStyle=live?"#71eadf":"#b3c9df";ctx.fillText(live??count.format(pop),x,y+49,175);
+      ctx.textAlign="center";ctx.font="700 14px 'Segoe UI', system-ui";ctx.fillStyle="#161614";ctx.fillText(z.name,x,y+30);
+      ctx.font="600 12.5px 'Segoe UI', system-ui";ctx.fillStyle=live?"#c23b26":"#4e4c46";ctx.fillText(live??count.format(pop),x,y+48,175);
     }
   },[data,frames,minute,heat,mode]);
   return <canvas ref={ref} width={1000} height={590} className="venue-map" role="img" aria-label="Festival digital twin with live artist names and sampled backend agent positions"/>;

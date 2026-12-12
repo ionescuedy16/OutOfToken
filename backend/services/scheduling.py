@@ -9,6 +9,7 @@ from backend.models.simulation import ScheduleScore, ScheduledPerformance
 
 WEIGHTS = (4.0, 2.5, 2.0, 0.6, 0.2)
 SEARCH_LIMIT = 40_000
+SET_ATTENDANCE_FACTOR = 0.85
 
 
 class InfeasibleSchedule(Exception):
@@ -33,9 +34,15 @@ class Scheduler:
         self.graph = graph
         self.requirements = {item.id: item for item in plan.performances}
         self.stages = {zone.id: zone for zone in graph.zones if zone.kind == "stage"}
+        self.names = {item.id: item.name for item in forecast.affinity.artists}
         self.hours = defaultdict(list)
         for item in sorted(plan.operating_hours, key=lambda w: (w.day, w.start_minute)):
             self.hours[item.day].append(item)
+        self.stage_hours = defaultdict(lambda: defaultdict(list))
+        for window in plan.stage_hours:
+            if window.stage_id not in self.stages:
+                raise ValueError("Stage operating windows must reference existing stage IDs")
+            self.stage_hours[window.stage_id][window.day].append(window)
         self.fixed = {item.performance_id: self.make(item) for item in plan.fixed}
         self._check_valid(self.fixed.values())
         self.domains = {}
@@ -51,7 +58,6 @@ class Scheduler:
                 raise ValueError("Schedule grid yields too many candidates. Increase grid minutes or narrow availability.")
             self.domains[item.id] = domain
 
-        self.names = {item.id: item.name for item in forecast.affinity.artists}
         self._setup_objective(forecast, artists, cohort)
 
     def make(self, item):
@@ -68,6 +74,10 @@ class Scheduler:
         last = end + requirement.transition_minutes
         if not any(w.start_minute <= first and last <= w.end_minute for w in self.hours[day]):
             raise InfeasibleSchedule(f"{requirement.id} falls outside operating hours with setup and transition")
+        if stage in self.stage_hours and not any(
+            w.start_minute <= first and last <= w.end_minute for w in self.stage_hours[stage].get(day, ())
+        ):
+            raise InfeasibleSchedule(f"{requirement.id} falls outside {stage} operating hours")
         if requirement.availability and not any(
             w.day == day and w.start_minute <= first and end <= w.end_minute for w in requirement.availability
         ):
@@ -80,30 +90,43 @@ class Scheduler:
     def _domain(self, requirement):
         choices = {}
         allowed = requirement.allowed_stage_ids or list(self.stages)
+        open_stages = [stage for stage in allowed if self.stages[stage].modeled_capacity > 0]
+        artist = self.names.get(requirement.artist_id, requirement.artist_id)
+        if not open_stages:
+            raise InfeasibleSchedule(f"{artist} has no eligible stage with a capacity above zero.")
         for day in sorted(self.hours):
             availability = [w for w in requirement.availability if w.day == day]
             if requirement.availability and not availability:
                 continue
             for window in self.hours[day]:
                 for available in availability or [window]:
-                    first = max(window.start_minute, available.start_minute) + requirement.setup_minutes
-                    last = min(window.end_minute - requirement.transition_minutes, available.end_minute) - requirement.duration_minutes
-                    if last < first:
-                        continue
-                    grid = self.plan.grid_minutes
-                    aligned = range(ceil(first / grid) * grid, last + 1, grid)
-                    for stage in allowed:
-                        if self.stages[stage].modeled_capacity <= 0:
-                            continue
-                        suggested = {
-                            fixed.block_end + requirement.setup_minutes for fixed in self.fixed.values()
-                            if fixed.stage == stage and fixed.day == day
-                        }
-                        for start in {first, last, *aligned, *suggested}:
-                            if first <= start <= last:
-                                choices[(day, stage, start)] = self._make(requirement, day, stage, start)
+                    for stage in open_stages:
+                        windows = self.stage_hours[stage].get(day, ()) if stage in self.stage_hours else [window]
+                        for stage_window in windows:
+                            first = max(window.start_minute, available.start_minute, stage_window.start_minute)
+                            first += requirement.setup_minutes
+                            last = min(
+                                window.end_minute - requirement.transition_minutes,
+                                stage_window.end_minute - requirement.transition_minutes,
+                                available.end_minute,
+                            ) - requirement.duration_minutes
+                            if last < first:
+                                continue
+                            grid = self.plan.grid_minutes
+                            aligned = range(ceil(first / grid) * grid, last + 1, grid)
+                            suggested = {
+                                fixed.block_end + requirement.setup_minutes for fixed in self.fixed.values()
+                                if fixed.stage == stage and fixed.day == day
+                            }
+                            for start in {first, last, *aligned, *suggested}:
+                                if first <= start <= last:
+                                    choices[(day, stage, start)] = self._make(requirement, day, stage, start)
         if not choices:
-            raise InfeasibleSchedule(f"No feasible placement for {requirement.id}")
+            minutes = requirement.duration_minutes + requirement.setup_minutes + requirement.transition_minutes
+            raise InfeasibleSchedule(
+                f"No time window fits {artist}. The set needs {minutes} minutes including setup and changeover. "
+                "Check festival and stage hours and artist availability."
+            )
         stage_priority = {stage: index for index, stage in enumerate(self.stages)}
         return sorted(choices.values(), key=lambda p: (p.day, p.start, stage_priority[p.stage]))
 
@@ -180,7 +203,7 @@ class Scheduler:
         self.scale = max(1.0, float(cohort.weight.sum()))
         self.artist_index = {artist: i for i, artist in enumerate(artists)}
         preference_weight = cohort.weight[:, None] * cohort.preference
-        audience = preference_weight * 0.55
+        audience = preference_weight * SET_ATTENDANCE_FACTOR
         self.expectations = audience.sum(axis=0)
         self.daily_fraction = cohort.daily @ cohort.weight / self.scale
         self.access = {}

@@ -24,7 +24,7 @@ import {
   SlidersHorizontal,
   Plus,
 } from 'lucide-react';
-import type { AdminRole, FeatureBundle, PublishPolicy, RawIdea, Workspace } from '../types';
+import type { AdminRole, DemoUser, FeatureBundle, PublishPolicy, RawIdea, Workspace } from '../types';
 import type { SortOrder } from './KpiHeaderBand';
 import { computeBundleROI } from '../services/aiEngine';
 import { defaultCanvasForWorkspace, getPublishPolicy } from '../services/ideaMonitor';
@@ -33,6 +33,7 @@ import { VoiceInputButton } from './VoiceInputButton';
 interface IdeaStudioTabProps {
   workspace: Workspace;
   adminRole: AdminRole;
+  activeUser: DemoUser;
   searchQuery: string;
   sortOrder: SortOrder;
   composerOpen: boolean;
@@ -43,6 +44,7 @@ interface IdeaStudioTabProps {
   onCloseComposer: () => void;
   onOpenComposer: () => void;
   onSubmitIdea: (text: string, department: string) => void;
+  onVote: (bundleId: string, direction: 1 | -1) => void;
   onToggleBundlePublic: (bundleId: string) => void;
   onEditBundle: (bundleId: string, title: string, summary: string) => void;
   onWaitBundle: (bundleId: string) => void;
@@ -86,6 +88,7 @@ function shortTitleFromIdea(text: string): string {
 export function IdeaStudioTab({
   workspace,
   adminRole,
+  activeUser,
   searchQuery,
   sortOrder,
   composerOpen,
@@ -96,6 +99,7 @@ export function IdeaStudioTab({
   onCloseComposer,
   onOpenComposer,
   onSubmitIdea,
+  onVote,
   onToggleBundlePublic,
   onEditBundle,
   onWaitBundle,
@@ -139,14 +143,32 @@ export function IdeaStudioTab({
     'Send weekly digest notifications summarizing team milestones',
   ];
 
-  const isSuperAdmin = adminRole.kind === 'super_admin';
+  const isMember = activeUser.role === 'member';
+  const isSuperAdmin = !isMember && adminRole.kind === 'admin';
+  const isDeptAdmin = !isMember && adminRole.kind === 'departmentAdmin';
+  const deptAdminAllowed =
+    isDeptAdmin && adminRole.kind === 'departmentAdmin'
+      ? Array.from(new Set([adminRole.department, 'Other']))
+      : departments;
   const effectiveDepartment =
-    adminRole.kind === 'dept_admin' ? adminRole.department : activeDepartment;
+    isDeptAdmin && adminRole.kind === 'departmentAdmin'
+      ? activeDepartment === 'Other'
+        ? 'Other'
+        : activeDepartment === adminRole.department
+          ? adminRole.department
+          : 'all'
+      : activeDepartment;
   const q = searchQuery.trim().toLowerCase();
   const matchesQuery = (text: string, extra = '') =>
     !q || text.toLowerCase().includes(q) || extra.toLowerCase().includes(q);
-  const matchesDept = (dept?: string) =>
-    effectiveDepartment === 'all' || (dept || departments[0]) === effectiveDepartment;
+  const matchesDept = (dept?: string) => {
+    const resolved = dept || departments[0];
+    if (isDeptAdmin) {
+      if (effectiveDepartment === 'all') return deptAdminAllowed.includes(resolved);
+      return resolved === effectiveDepartment;
+    }
+    return effectiveDepartment === 'all' || resolved === effectiveDepartment;
+  };
 
   const sortIdeas = (list: RawIdea[]) => {
     const copy = [...list];
@@ -215,8 +237,10 @@ export function IdeaStudioTab({
     e.preventDefault();
     if (!ideaInput.trim() || isAnalyzing) return;
     const dept =
-      adminRole.kind === 'dept_admin'
-        ? adminRole.department
+      isDeptAdmin
+        ? deptAdminAllowed.includes(submitDepartment)
+          ? submitDepartment
+          : deptAdminAllowed[0]
         : activeDepartment !== 'all'
           ? activeDepartment
           : submitDepartment;
@@ -317,7 +341,23 @@ export function IdeaStudioTab({
 
           {/* Interactive actions on featured dark card */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            {!bundle.isPublic ? (
+            {isMember ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onVote(bundle.id, 1);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
+                  bundle.userVote === 1
+                    ? 'bg-emerald-400 text-[#141414]'
+                    : 'bg-white text-[#141414] hover:bg-zinc-200'
+                }`}
+              >
+                <ArrowBigUp className="h-3.5 w-3.5" />
+                {bundle.userVote === 1 ? 'Votat' : 'Votează'} · {bundle.upvotes}
+              </button>
+            ) : !bundle.isPublic ? (
               <>
                 <button
                   type="button"
@@ -429,7 +469,7 @@ export function IdeaStudioTab({
           {bundle.summary}
         </p>
 
-        {!bundle.isPublic && (
+        {!bundle.isPublic && !isMember && (
           <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-[#F0EFE9] pt-3">
             <button
               type="button"
@@ -588,56 +628,60 @@ export function IdeaStudioTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Tactile Slide Switch: Auto-Publish Drafts */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isAutoPublic}
-            onClick={() =>
-              onChangePublishPolicy(isAutoPublic ? 'auto_draft' : 'auto_public')
-            }
-            className="inline-flex items-center gap-2.5 rounded-xl border border-[#E2E1DA] bg-white px-3 py-2 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
-          >
-            <span className="text-[#52524E]">Auto-Publish</span>
-            <span
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                isAutoPublic ? 'bg-[#141414]' : 'bg-[#DCDAD1]'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
-                  isAutoPublic ? 'translate-x-[18px]' : 'translate-x-[3px]'
-                }`}
-              />
-            </span>
-            <span className="font-semibold">
-              {isAutoPublic ? 'Public' : 'Draft'}
-            </span>
-          </button>
+          {!isMember && (
+            <>
+              {/* Tactile Slide Switch: Auto-Publish Drafts */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isAutoPublic}
+                onClick={() =>
+                  onChangePublishPolicy(isAutoPublic ? 'auto_draft' : 'auto_public')
+                }
+                className="inline-flex items-center gap-2.5 rounded-xl border border-[#E2E1DA] bg-white px-3 py-2 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
+              >
+                <span className="text-[#52524E]">Auto-Publish</span>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                    isAutoPublic ? 'bg-[#141414]' : 'bg-[#DCDAD1]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                      isAutoPublic ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                    }`}
+                  />
+                </span>
+                <span className="font-semibold">
+                  {isAutoPublic ? 'Public' : 'Draft'}
+                </span>
+              </button>
 
-          {/* Tactile Slide Switch: CanvasGate Strict Hold */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isStrictGate}
-            onClick={() =>
-              onChangePublishPolicy(isStrictGate ? 'auto_draft' : 'gate_enforced')
-            }
-            className="inline-flex items-center gap-2.5 rounded-xl border border-[#E2E1DA] bg-white px-3 py-2 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
-          >
-            <span className="text-[#52524E]">Strict Gate</span>
-            <span
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                isStrictGate ? 'bg-[#141414]' : 'bg-[#DCDAD1]'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
-                  isStrictGate ? 'translate-x-[18px]' : 'translate-x-[3px]'
-                }`}
-              />
-            </span>
-          </button>
+              {/* Tactile Slide Switch: CanvasGate Strict Hold */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isStrictGate}
+                onClick={() =>
+                  onChangePublishPolicy(isStrictGate ? 'auto_draft' : 'gate_enforced')
+                }
+                className="inline-flex items-center gap-2.5 rounded-xl border border-[#E2E1DA] bg-white px-3 py-2 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
+              >
+                <span className="text-[#52524E]">Strict Gate</span>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                    isStrictGate ? 'bg-[#141414]' : 'bg-[#DCDAD1]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                      isStrictGate ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                    }`}
+                  />
+                </span>
+              </button>
+            </>
+          )}
 
           {/* Easy-to-Find Quick Action Buttons */}
           <button
@@ -671,9 +715,9 @@ export function IdeaStudioTab({
         </div>
       </section>
 
-      {/* Department Filter Bar (Super Admin sees all + "+ Departament"; Dept Admin is scoped to their department) */}
+      {/* Department Filter Bar */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {isSuperAdmin ? (
+        {!isDeptAdmin ? (
           <>
             <button
               type="button"
@@ -706,20 +750,49 @@ export function IdeaStudioTab({
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={onOpenMemoryControls}
-              title="Doar Super Admin poate adăuga sau edita departamente"
-              className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#CBCAC0] px-2.5 py-1.5 text-xs font-medium text-[#7A7973] transition hover:border-[#141414] hover:text-[#141414]"
-            >
-              <Plus className="h-3 w-3" />
-              Departament
-            </button>
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={onOpenMemoryControls}
+                title="Doar Super Admin poate adăuga sau edita departamente"
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-[#CBCAC0] px-2.5 py-1.5 text-xs font-medium text-[#7A7973] transition hover:border-[#141414] hover:text-[#141414]"
+              >
+                <Plus className="h-3 w-3" />
+                Departament
+              </button>
+            )}
           </>
         ) : (
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#141414] bg-[#141414] px-3.5 py-1.5 text-xs font-semibold text-white">
-            <Lock className="h-3 w-3" />
-            <span>Dept Admin · {adminRole.department}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveDepartment('all')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                effectiveDepartment === 'all'
+                  ? 'bg-[#141414] text-white'
+                  : 'border border-[#E2E1DA] bg-white text-[#52524E] hover:border-[#141414]'
+              }`}
+            >
+              <Lock className="h-3 w-3" />
+              <span>{adminRole.kind === 'departmentAdmin' ? adminRole.department : ''} + Other</span>
+            </button>
+            {deptAdminAllowed.map((dept) => (
+              <button
+                key={dept}
+                type="button"
+                onClick={() => {
+                  setActiveDepartment(dept);
+                  setSubmitDepartment(dept);
+                }}
+                className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                  effectiveDepartment === dept
+                    ? 'bg-[#141414] text-white'
+                    : 'border border-[#E2E1DA] bg-white text-[#52524E] hover:border-[#141414] hover:text-[#141414]'
+                }`}
+              >
+                {dept}
+              </button>
+            ))}
           </div>
         )}
       </div>
@@ -754,12 +827,20 @@ export function IdeaStudioTab({
           <form onSubmit={handleSubmit} className="mt-3.5 flex flex-col gap-2.5 sm:flex-row">
             <select
               aria-label="Departament"
-              value={isSuperAdmin ? (activeDepartment !== 'all' ? activeDepartment : submitDepartment) : adminRole.department}
-              disabled={isAnalyzing || !isSuperAdmin}
+              value={
+                isDeptAdmin
+                  ? deptAdminAllowed.includes(submitDepartment)
+                    ? submitDepartment
+                    : deptAdminAllowed[0]
+                  : activeDepartment !== 'all'
+                    ? activeDepartment
+                    : submitDepartment
+              }
+              disabled={isAnalyzing}
               onChange={(e) => setSubmitDepartment(e.target.value)}
-              className="rounded-xl border border-[#DFDED7] bg-white px-3 py-2.5 text-xs font-semibold text-[#141414] focus:border-[#141414] focus:outline-none disabled:cursor-not-allowed disabled:bg-[#ECEBE4] disabled:text-[#52524E] sm:w-44"
+              className="rounded-xl border border-[#DFDED7] bg-white px-3 py-2.5 text-xs font-semibold text-[#141414] focus:border-[#141414] focus:outline-none sm:w-44"
             >
-              {(isSuperAdmin ? departments : [adminRole.department]).map((d) => (
+              {(isDeptAdmin ? deptAdminAllowed : departments).map((d) => (
                 <option key={d} value={d}>
                   {d}
                 </option>

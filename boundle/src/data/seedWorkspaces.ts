@@ -6,17 +6,37 @@ export const DEFAULT_DEPARTMENTS = [
   'Producție & Ops',
   'Financiar',
   'HR & Legal',
+  'Other',
 ];
 
-const DEPT_ADMIN_NAMES = [
-  'Andrei Radu',
-  'Ioana Stan',
-  'Mihai Ene',
-  'Sofia Marin',
-  'Dan Pavel',
-  'Cristina Luca',
-  'Radu Moldovan',
-];
+const WORKSPACE_ROSTER_PRESETS: Record<
+  string,
+  {
+    domain: string;
+    superAdmin: string;
+    deptAdmins: string[];
+    members: string[];
+  }
+> = {
+  'ws-canvasgate': {
+    domain: 'canvasgate.dev',
+    superAdmin: 'Erik Constantinescu',
+    deptAdmins: ['Bogdan Oprea', 'Irina Rusu', 'Paul Ciobanu', 'Mădălina Preda', 'Victor Matei'],
+    members: ['Denisa Mocanu', 'Horia Dumitrescu', 'Ioana Gheorghe'],
+  },
+  'ws-bible-chat': {
+    domain: 'biblechat.app',
+    superAdmin: 'Laurențiu Pop',
+    deptAdmins: ['Cătălina Barbu', 'Tudor Vasile', 'Oana Neagu', 'Gabriel Ilie', 'Raluca Dobre'],
+    members: ['Ana-Maria Toma', 'Cristian Munteanu', 'Bianca Stoica'],
+  },
+  'ws-beach-please': {
+    domain: 'beachplease.ro',
+    superAdmin: 'Andrei Șelaru',
+    deptAdmins: ['Marius Nistor', 'Daria Florescu', 'Ștefan Lungu', 'Alina Voicu', 'Robert Crăciun'],
+    members: ['Teodora Petre', 'Darius Chiriță', 'Simona Dragomir'],
+  },
+};
 
 function initialsFor(name: string): string {
   return name
@@ -27,72 +47,73 @@ function initialsFor(name: string): string {
     .join('');
 }
 
+function emailSlug(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.|\.$/g, '');
+}
+
 export function createDefaultUsersForDepartments(
   departments: string[],
   wsId = 'boundle'
 ): DemoUser[] {
-  const slug = wsId.replace(/^ws-/, '').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'boundle';
   const depts = departments.length > 0 ? departments : DEFAULT_DEPARTMENTS;
+  const preset = WORKSPACE_ROSTER_PRESETS[wsId] ?? {
+    domain: `${wsId.replace(/^ws-/, '').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'boundle'}.io`,
+    superAdmin: 'Alex Ionescu',
+    deptAdmins: ['Andrei Radu', 'Ioana Stan', 'Mihai Ene', 'Sofia Marin', 'Dan Pavel', 'Cristina Luca'],
+    members: ['Maria Popescu', 'Vlad Georgescu', 'Elena Dumitru'],
+  };
 
+  const now = new Date().toISOString();
   const superAdmin: DemoUser = {
     id: `${wsId}-user-super`,
-    name: 'Alex Ionescu',
-    email: `alex.admin@${slug}.io`,
-    initials: 'AI',
-    role: 'super_admin',
+    name: preset.superAdmin,
+    email: `${emailSlug(preset.superAdmin)}@${preset.domain}`,
+    initials: initialsFor(preset.superAdmin),
+    role: 'admin',
+    createdAt: now,
   };
 
   const deptAdmins: DemoUser[] = depts.map((dept, index) => {
-    const name = DEPT_ADMIN_NAMES[index % DEPT_ADMIN_NAMES.length];
-    const first = name.split(' ')[0].toLowerCase();
+    const name = preset.deptAdmins[index % preset.deptAdmins.length];
     return {
       id: `${wsId}-user-dept-${index + 1}`,
       name,
-      email: `${first}.${index + 1}@${slug}.io`,
+      email: `${emailSlug(name)}@${preset.domain}`,
       initials: initialsFor(name),
-      role: 'dept_admin',
+      role: 'departmentAdmin',
       department: dept,
+      createdAt: now,
     };
   });
 
-  const members: DemoUser[] = [
-    {
-      id: `${wsId}-user-mem-1`,
-      name: 'Maria Popescu',
-      email: `maria@${slug}.io`,
-      initials: 'MP',
-      role: 'member',
-      department: depts[0],
-    },
-    {
-      id: `${wsId}-user-mem-2`,
-      name: 'Vlad Georgescu',
-      email: `vlad@${slug}.io`,
-      initials: 'VG',
-      role: 'member',
-      department: depts[1] ?? depts[0],
-    },
-    {
-      id: `${wsId}-user-mem-3`,
-      name: 'Elena Dumitru',
-      email: `elena@${slug}.io`,
-      initials: 'ED',
-      role: 'member',
-      department: depts[2] ?? depts[0],
-    },
-  ];
+  const members: DemoUser[] = preset.members.map((name, index) => ({
+    id: `${wsId}-user-mem-${index + 1}`,
+    name,
+    email: `${emailSlug(name)}@${preset.domain}`,
+    initials: initialsFor(name),
+    role: 'member',
+    department: depts[index % depts.length],
+    createdAt: now,
+  }));
 
   return [superAdmin, ...deptAdmins, ...members];
 }
 
 export function createCanvasGateWorkspace(): Workspace {
+  const departments = ['Product & Tech', 'Marketing', 'Producție & Ops', 'Financiar', 'Enterprise Sales', 'Other'];
   return {
     id: 'ws-canvasgate',
     name: 'CanvasGate Studio',
     tagline: 'Obsidian Canvas workflow studio',
     domain: 'Local deterministic workflows with explicit context contracts, agent calls, and offline replay',
     accentColor: 'indigo',
-    departments: ['Product & Tech', 'Marketing', 'Producție & Ops', 'Financiar', 'Enterprise Sales'],
+    departments,
+    users: createDefaultUsersForDepartments(departments, 'ws-canvasgate'),
     techStack: ['Python 3.11', 'Obsidian Canvas', 'PyYAML', 'JSON Schema', 'JavaScript', 'C# Windows desktop'],
     canvasGate: {
       canvasFile: 'BundleForge Idea Filter.canvas',
@@ -112,7 +133,11 @@ export function createSeedWorkspaces(): Workspace[] {
       tagline: 'Consumer Tech & AI App',
       domain: 'Mobile Spiritual & Guided Reflection App',
       accentColor: 'indigo',
-      departments: ['Product & Tech', 'Marketing', 'Producție & Content', 'Financiar', 'Community'],
+      departments: ['Product & Tech', 'Marketing', 'Producție & Content', 'Financiar', 'Community', 'Other'],
+      users: createDefaultUsersForDepartments(
+        ['Product & Tech', 'Marketing', 'Producție & Content', 'Financiar', 'Community', 'Other'],
+        'ws-bible-chat'
+      ),
       techStack: [
         'React Native (iOS/Android)',
         'Node.js / Genezio Serverless',
@@ -330,7 +355,12 @@ CREATE INDEX idx_journal_user_created ON journal_entries(user_id, created_at DES
       tagline: 'Festival & Entertainment',
       domain: 'Large-Scale Music Festival & Fan Engagement Platform',
       accentColor: 'amber',
-      departments: ['Producție & Scenă', 'Marketing', 'Financiar & Ticketing', 'Product & Tech', 'VIP & Merch'],
+      departments: ['Producție & Scenă', 'Marketing', 'Financiar & Ticketing', 'Product & Tech', 'VIP & Merch', 'Other'],
+      users: createDefaultUsersForDepartments(
+        ['Producție & Scenă', 'Marketing', 'Financiar & Ticketing', 'Product & Tech', 'VIP & Merch', 'Other'],
+        'ws-beach-please'
+      ),
+      premiumFeatures: ['artist-research', 'lineup-optimizer'],
       techStack: [
         'Next.js Web App',
         'Ticketing & RFID Wristband API',

@@ -6,14 +6,35 @@ from backend.services.festival_graph import build_graph
 from backend.services.scheduling import Scheduler
 
 
-def default_plan(lineup, day_count):
+DEFAULT_SET_MINUTES = 50
+
+
+def default_plan(lineup, day_count, durations=None):
+    """Generic plan. A documented typical set length from artist intelligence replaces the 50-minute default."""
+    durations = durations or {}
     return SchedulePlan(
         day_count=day_count,
         operating_hours=[TimeWindow(day=day, start_minute=900, end_minute=1320) for day in range(1, day_count + 1)],
         performances=[
-            PerformanceInput(id=artist, artist_id=artist, duration_minutes=50) for artist in lineup.artist_ids
+            PerformanceInput(id=artist, artist_id=artist, duration_minutes=durations.get(artist, DEFAULT_SET_MINUTES))
+            for artist in lineup.artist_ids
         ],
     )
+
+
+def documented_durations(forecast_service, artist_ids, country):
+    """Typical set lengths documented by cited sources (cached profiles only; never a research request)."""
+    from backend.services.artist_intelligence import documented_number
+    durations = {}
+    for artist_id in artist_ids:
+        try:
+            profile = forecast_service.profile(artist_id, country)
+        except KeyError:
+            continue
+        fact = documented_number(profile, "typical_set_minutes", low=15, high=180)
+        if fact is not None:
+            durations[artist_id] = int(round(fact.number))
+    return durations
 
 
 class SimulationService:
@@ -30,7 +51,8 @@ class SimulationService:
         forecast_days = (request.forecast.market.ends_on - request.forecast.market.starts_on).days + 1
         if request.plan is None and forecast_days > 7:
             raise ValueError("Use an explicit one- to seven-day plan for longer festival forecasts")
-        plan = request.plan or default_plan(selected, forecast_days)
+        plan = request.plan or default_plan(selected, forecast_days, documented_durations(
+            self.forecast_service, selected.artist_ids, request.forecast.market.country))
         if plan.day_count > forecast_days:
             raise ValueError("The plan cannot exceed the forecast festival dates")
         if {item.artist_id for item in plan.performances} != set(selected.artist_ids):

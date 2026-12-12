@@ -1,13 +1,18 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { Loader2 } from 'lucide-react';
 import type {
+  Account,
   AdminRole,
   AIEvaluationOutcome,
   AIMode,
-  DemoUser,
+  DeepResearchReport,
+  FeatureBundle,
   PublishPolicy,
   SavedCanvasGateReview,
   Workspace,
+  WorkspaceArtistRef,
   WorkspaceCanvasGateConfig,
+  WorkspaceFestivalLab,
 } from './types';
 import {
   createCanvasGateWorkspace,
@@ -15,14 +20,23 @@ import {
   createSeedWorkspaces,
   DEFAULT_DEPARTMENTS,
 } from './data/seedWorkspaces';
-import { evaluateAndBundleIdea, fetchAIStatus } from './services/aiEngine';
-import { Sidebar, type AdminTab, type ViewMode } from './components/Header';
+import {
+  evaluateAndBundleIdea,
+  fetchAIStatus,
+  fetchLocalModels,
+  setActiveLocalModel,
+} from './services/aiEngine';
+import { fetchCurrentUser, logoutAccount } from './services/authClient';
+import { AuthScreen } from './components/AuthScreen';
+import { Sidebar, type AdminTab } from './components/Header';
 import { KpiHeaderBand, type SortOrder } from './components/KpiHeaderBand';
 import { IdeaStudioTab } from './components/IdeaStudioTab';
-import { PublicBoardTab } from './components/PublicBoardTab';
+import { IdeaGraphTab } from './components/IdeaGraphTab';
+import { ArtistResearchTab } from './components/ArtistResearchTab';
+import { LineupOptimizerTab } from './components/LineupOptimizerTab';
 import { BlueprintTab } from './components/BlueprintTab';
-import { TestsTab } from './components/TestsTab';
 import { MonitorTab } from './components/MonitorTab';
+import { StatisticsTab } from './components/StatisticsTab';
 import { EditStackDrawer, ManageUsersModal, NewWorkspaceModal } from './components/Modals';
 import {
   beginIdeaRun,
@@ -47,6 +61,64 @@ const AI_PROVIDER_NAMES: Record<string, string> = {
   gemini: 'Gemini',
 };
 
+function defaultFestivalLab(): WorkspaceFestivalLab {
+  const now = new Date().toISOString();
+  const iterId = 'iter-default';
+  return {
+    researchedArtists: [],
+    activeIterationId: iterId,
+    iterations: [
+      {
+        id: iterId,
+        name: 'Iteration 1 · Main Festival',
+        createdAt: now,
+        updatedAt: now,
+        startDate: '2026-07-09',
+        days: 4,
+        country: 'RO',
+        artistIds: [],
+        userGoal: 'Maximize audience satisfaction and stage balance',
+        priorities: {
+          audience_satisfaction: 0.35,
+          audience_distribution: 0.2,
+          artist_exposure: 0.15,
+          genre_diversity: 0.15,
+          operational_feasibility: 0.15,
+        },
+        result: null,
+      },
+    ],
+  };
+}
+
+function normalizeWorkspace(ws: Workspace): Workspace {
+  const rawDepts = ws.departments?.length ? ws.departments : DEFAULT_DEPARTMENTS;
+  const depts = rawDepts.includes('Other') ? rawDepts : [...rawDepts, 'Other'];
+  const hasGenericUsers =
+    !ws.users?.length ||
+    (['ws-canvasgate', 'ws-bible-chat', 'ws-beach-please'].includes(ws.id) &&
+      ws.users.some((u) => u.name === 'Alex Ionescu'));
+  const users = hasGenericUsers
+    ? createDefaultUsersForDepartments(depts, ws.id)
+    : ws.users!;
+  const premiumFeatures =
+    ws.id === 'ws-beach-please'
+      ? (['artist-research', 'lineup-optimizer'] as Workspace['premiumFeatures'])
+      : ws.premiumFeatures;
+
+  return {
+    ...ws,
+    departments: depts,
+    users,
+    premiumFeatures,
+    canvasGate: {
+      canvasFile: ws.canvasGate?.canvasFile ?? defaultCanvasForWorkspace(ws),
+      enforceGate: ws.canvasGate?.publishPolicy === 'gate_enforced',
+      publishPolicy: ws.canvasGate?.publishPolicy ?? 'auto_draft',
+    },
+  };
+}
+
 function loadInitialWorkspaces(): Workspace[] {
   try {
     const saved = localStorage.getItem(WORKSPACE_STORAGE_KEY);
@@ -56,14 +128,7 @@ function loadInitialWorkspaces(): Workspace[] {
         const list = parsed.some((workspace) => workspace.id === 'ws-canvasgate')
           ? parsed
           : [...parsed, createCanvasGateWorkspace()];
-        return list.map((ws) => ({
-          ...ws,
-          canvasGate: {
-            canvasFile: ws.canvasGate?.canvasFile ?? defaultCanvasForWorkspace(ws),
-            enforceGate: ws.canvasGate?.publishPolicy === 'gate_enforced',
-            publishPolicy: ws.canvasGate?.publishPolicy ?? 'auto_draft',
-          },
-        }));
+        return list.map(normalizeWorkspace);
       }
     }
   } catch {
@@ -194,18 +259,26 @@ export function App() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() =>
     defaultWorkspaceId(loadInitialWorkspaces())
   );
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    const view = new URLSearchParams(location.search).get('view');
-    return view === 'portal' ? 'user' : 'admin';
-  });
   const [adminTab, setAdminTab] = useState<AdminTab>(() => {
     const view = new URLSearchParams(location.search).get('view');
-    if (view === 'tests' || view === 'monitor' || view === 'blueprint') return view;
+    if (
+      view === 'monitor' ||
+      view === 'blueprint' ||
+      view === 'graph' ||
+      view === 'artist-research' ||
+      view === 'lineup-optimizer'
+    ) {
+      return view;
+    }
     return 'studio';
   });
+  const [currentUser, setCurrentUser] = useState<Account | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const initialInviteCode = useRef<string>(
+    new URLSearchParams(location.search).get('invite')?.trim() ?? ''
+  );
+
   const [selectedBundleId, setSelectedBundleId] = useState<string | null>(null);
-  const [adminRole, setAdminRole] = useState<AdminRole>({ kind: 'super_admin' });
-  const [activeUserId, setActiveUserId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -214,6 +287,13 @@ export function App() {
   const [aiMode, setAiMode] = useState<AIMode>('simulator');
   const [aiProvider, setAiProvider] = useState<string>('simulator');
   const [configuredProvider, setConfiguredProvider] = useState<string>();
+  const [activeLocalModel, setActiveLocalModelState] = useState<string>('google/gemma-4-e4b');
+  const [availableLocalModels, setAvailableLocalModels] = useState<string[]>([
+    'google/gemma-4-e4b',
+    'qwen3.5-4b',
+    'unsloth/Qwen3.5-4B-MTP-GGUF:Q4_K_M',
+  ]);
+  const [loadedLocalModels, setLoadedLocalModels] = useState<string[]>([]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const pendingRoutes = useRef(new Map<string, { runId: string; detail: string }>());
@@ -234,11 +314,28 @@ export function App() {
   const activeDepartments = activeWorkspace.departments?.length
     ? activeWorkspace.departments
     : DEFAULT_DEPARTMENTS;
-  const workspaceUsers = activeWorkspace.users?.length
-    ? activeWorkspace.users
-    : createDefaultUsersForDepartments(activeDepartments, activeWorkspace.id);
-  const activeUser =
-    workspaceUsers.find((u) => u.id === activeUserId) || workspaceUsers[0];
+
+  const adminRole: AdminRole =
+    currentUser?.role === 'departmentAdmin'
+      ? {
+          kind: 'departmentAdmin',
+          department: currentUser.department || activeDepartments[0],
+        }
+      : { kind: 'admin' };
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchCurrentUser()
+      .then((user) => {
+        if (!cancelled) setCurrentUser(user);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -256,13 +353,14 @@ export function App() {
         }
       }
     }
-    if (!hasHydratedSharedRef.current) return;
+    if (!hasHydratedSharedRef.current || !currentUser) return;
     if (skipNextPushRef.current) {
       skipNextPushRef.current = false;
       return;
     }
     fetch('/api/shared/workspaces', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workspaces }),
     })
@@ -275,14 +373,14 @@ export function App() {
       .catch(() => {
         // Offline / static mode
       });
-  }, [workspaces]);
+  }, [workspaces, currentUser]);
 
   // Initial hydration + live polling from shared server store (syncs with Boundle GO mobile)
   useEffect(() => {
     let cancelled = false;
     const syncFromServer = async (isInitial: boolean) => {
       try {
-        const res = await fetch('/api/shared/state');
+        const res = await fetch('/api/shared/state', { credentials: 'same-origin' });
         if (!res.ok) return;
         const data = (await res.json()) as {
           version: number;
@@ -295,10 +393,11 @@ export function App() {
         }
         if (isInitial) {
           hasHydratedSharedRef.current = true;
-          if (data.version <= 1) {
+          if (data.version <= 1 && currentUser?.role === 'admin') {
             // Fresh server: seed server with desktop's current workspaces
             const pushRes = await fetch('/api/shared/workspaces', {
               method: 'POST',
+              credentials: 'same-origin',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ workspaces }),
             });
@@ -317,7 +416,7 @@ export function App() {
         ) {
           sharedVersionRef.current = data.version;
           skipNextPushRef.current = true;
-          setWorkspaces(data.workspaces);
+          setWorkspaces(data.workspaces.map(normalizeWorkspace));
         }
       } catch {
         hasHydratedSharedRef.current = true;
@@ -341,7 +440,30 @@ export function App() {
       setAiProvider(provider);
       setConfiguredProvider(provider);
     });
+    fetchLocalModels().then((info) => {
+      if (info.activeModel) setActiveLocalModelState(info.activeModel);
+      if (info.availableModels.length > 0) setAvailableLocalModels(info.availableModels);
+      setLoadedLocalModels(info.loadedModels);
+    });
   }, []);
+
+  const handleChangeLocalModel = async (model: string) => {
+    setActiveLocalModelState(model);
+    try {
+      const updated = await setActiveLocalModel(model);
+      setActiveLocalModelState(updated.activeModel);
+      setAiMode('live');
+      setAiProvider(updated.provider);
+      setConfiguredProvider(updated.provider);
+      setLastBannerMessage(
+        `Model local activ schimbat pe ${updated.activeModel}${
+          updated.researchSynced ? ' (sincronizat și cu Artist Research)' : ''
+        }.`
+      );
+    } catch {
+      setLastBannerMessage(`Nu s-a putut schimba modelul local la ${model}.`);
+    }
+  };
 
   const updateWorkspaceById = useCallback(
     (workspaceId: string, updater: (ws: Workspace) => Workspace) => {
@@ -361,16 +483,20 @@ export function App() {
 
   const handleSelectWorkspace = (id: string) => {
     setActiveWorkspaceId(id);
-    setAdminRole({ kind: 'super_admin' });
-    setActiveUserId('');
     setSelectedBundleId(null);
     setLastBannerMessage(null);
     setLastHighlightedBundleId(null);
+    const nextWs = workspaces.find((w) => w.id === id);
+    if (
+      (adminTab === 'artist-research' && !nextWs?.premiumFeatures?.includes('artist-research')) ||
+      (adminTab === 'lineup-optimizer' && !nextWs?.premiumFeatures?.includes('lineup-optimizer'))
+    ) {
+      setAdminTab('studio');
+    }
   };
 
-  const handleNavigate = (mode: ViewMode, tab?: AdminTab) => {
-    setViewMode(mode);
-    if (mode === 'admin' && tab) setAdminTab(tab);
+  const handleNavigate = (tab: AdminTab) => {
+    setAdminTab(tab);
   };
 
   const handleCycleSort = () => {
@@ -380,6 +506,7 @@ export function App() {
   };
 
   const handleResetDemo = () => {
+    if (currentUser?.role !== 'admin') return;
     const fresh = createSeedWorkspaces();
     pendingRoutes.current.clear();
     clearIdeaRuns();
@@ -387,7 +514,6 @@ export function App() {
     setWorkspaces(fresh);
     setActiveWorkspaceId(defaultWorkspaceId(fresh));
     setSelectedBundleId(null);
-    setViewMode('admin');
     setAdminTab('studio');
     setLastHighlightedBundleId(null);
     setLastBannerMessage('Demo data reset to clean stage-ready state.');
@@ -655,7 +781,6 @@ export function App() {
 
   const handleViewBlueprint = (bundleId: string) => {
     setSelectedBundleId(bundleId);
-    setViewMode('admin');
     setAdminTab('blueprint');
   };
 
@@ -704,89 +829,146 @@ export function App() {
   };
 
   const handleCreateWorkspace = (newWs: Workspace) => {
-    setWorkspaces((prev) => [...prev, newWs]);
-    setActiveWorkspaceId(newWs.id);
+    if (currentUser?.role !== 'admin') return;
+    const hydrated = normalizeWorkspace(newWs);
+    setWorkspaces((prev) => [...prev, hydrated]);
+    setActiveWorkspaceId(hydrated.id);
     setSelectedBundleId(null);
-    setViewMode('admin');
     setAdminTab('studio');
     setComposerOpen(true);
-    setLastBannerMessage(`Created workspace "${newWs.name}" — ready for raw ideas.`);
+    setLastBannerMessage(`Created workspace "${hydrated.name}" — ready for raw ideas.`);
   };
 
   const handleOpenComposer = () => {
-    if (viewMode === 'user') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
     setAdminTab('studio');
     setComposerOpen((o) => !o);
   };
 
-  const handleSelectUser = (user: DemoUser) => {
-    setActiveUserId(user.id);
-    if (user.role === 'super_admin') {
-      setAdminRole({ kind: 'super_admin' });
-      setViewMode('admin');
-    } else if (user.role === 'dept_admin') {
-      setAdminRole({
-        kind: 'dept_admin',
-        department: user.department || activeDepartments[0],
-      });
-      setViewMode('admin');
-    } else {
-      setViewMode('user');
-    }
+  const handleLogout = async () => {
+    await logoutAccount();
+    setCurrentUser(null);
+    setIsManageUsersOpen(false);
+    setIsEditStackOpen(false);
+    setIsNewWorkspaceOpen(false);
+    setAdminTab('studio');
   };
 
-  const handleCreateUser = (newUser: DemoUser) => {
-    if (adminRole.kind !== 'super_admin') return;
-    updateActiveWorkspace((ws) => {
-      const currentUsers = ws.users?.length
-        ? ws.users
-        : createDefaultUsersForDepartments(ws.departments ?? DEFAULT_DEPARTMENTS, ws.id);
-      return {
-        ...ws,
-        users: [...currentUsers, newUser],
-      };
+  const activeFestivalLab = activeWorkspace.festivalLab ?? defaultFestivalLab();
+  const activeIteration =
+    activeFestivalLab.iterations.find((i) => i.id === activeFestivalLab.activeIterationId) ??
+    activeFestivalLab.iterations[0];
+
+  const handleSaveDeepResearch = (workspaceId: string, bundleId: string, report: DeepResearchReport) => {
+    updateWorkspaceById(workspaceId, (ws) => ({
+      ...ws,
+      bundles: ws.bundles.map((b) =>
+        b.id === bundleId ? { ...b, deepResearch: report, updatedAt: 'Just now' } : b
+      ),
+    }));
+  };
+
+  const handleDeleteResearch = (workspaceId: string, bundle: FeatureBundle) => {
+    updateWorkspaceById(workspaceId, (ws) => ({
+      ...ws,
+      bundles: ws.bundles.map((b) =>
+        b.id === bundle.id ? { ...b, deepResearch: undefined } : b
+      ),
+    }));
+  };
+
+  const handleUpdateFestivalLab = (updater: (prev: WorkspaceFestivalLab) => WorkspaceFestivalLab) => {
+    updateActiveWorkspace((ws) => ({
+      ...ws,
+      festivalLab: updater(ws.festivalLab ?? defaultFestivalLab()),
+    }));
+  };
+
+  const handleSaveWorkspaceArtist = (artist: WorkspaceArtistRef) => {
+    handleUpdateFestivalLab((prev) => {
+      if (prev.researchedArtists.some((a) => a.id === artist.id)) return prev;
+      return { ...prev, researchedArtists: [artist, ...prev.researchedArtists] };
     });
   };
 
-  const handleDeleteUser = (userId: string) => {
-    if (adminRole.kind !== 'super_admin') return;
-    updateActiveWorkspace((ws) => {
-      const currentUsers = ws.users?.length
-        ? ws.users
-        : createDefaultUsersForDepartments(ws.departments ?? DEFAULT_DEPARTMENTS, ws.id);
-      const filtered = currentUsers.filter((u) => u.id !== userId || u.role === 'super_admin');
-      return {
-        ...ws,
-        users: filtered,
-      };
-    });
-    if (activeUserId === userId) {
-      setActiveUserId('');
-      setAdminRole({ kind: 'super_admin' });
-    }
+  const handleRemoveWorkspaceArtist = (artistId: string) => {
+    handleUpdateFestivalLab((prev) => ({
+      ...prev,
+      researchedArtists: prev.researchedArtists.filter((a) => a.id !== artistId),
+    }));
   };
+
+  const handleAddToOptimizer = (artist: WorkspaceArtistRef) => {
+    handleUpdateFestivalLab((prev) => ({
+      ...prev,
+      researchedArtists: prev.researchedArtists.some((a) => a.id === artist.id)
+        ? prev.researchedArtists
+        : [artist, ...prev.researchedArtists],
+      iterations: prev.iterations.map((iter) =>
+        iter.id === prev.activeIterationId && !iter.artistIds.includes(artist.id)
+          ? { ...iter, artistIds: [...iter.artistIds, artist.id], updatedAt: new Date().toISOString() }
+          : iter
+      ),
+    }));
+  };
+
+  const hasBeachPleasePremium = (feature: 'artist-research' | 'lineup-optimizer') =>
+    Boolean(activeWorkspace.premiumFeatures?.includes(feature));
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F6F5EF] text-[#141414]">
+        <div className="flex items-center gap-2.5 text-sm font-medium text-[#52524E]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Se încarcă sesiunea Boundle…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <AuthScreen
+        initialInviteCode={initialInviteCode.current}
+        onAuthenticated={(account) => {
+          setCurrentUser(account);
+          setAdminTab('studio');
+          if (initialInviteCode.current) {
+            initialInviteCode.current = '';
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }}
+      />
+    );
+  }
+
+  const effectiveTab: AdminTab =
+    (adminTab === 'statistics' && currentUser.role === 'member') ||
+    (adminTab === 'artist-research' && !hasBeachPleasePremium('artist-research')) ||
+    (adminTab === 'lineup-optimizer' && !hasBeachPleasePremium('lineup-optimizer'))
+      ? 'studio'
+      : adminTab;
 
   return (
     <div className="flex min-h-screen bg-white text-[#141414]">
       <Sidebar
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}
-        viewMode={viewMode}
         adminTab={adminTab}
-        adminRole={adminRole}
-        users={workspaceUsers}
-        activeUser={activeUser}
+        activeUser={currentUser}
         aiMode={aiMode}
         aiProviderLabel={AI_PROVIDER_NAMES[aiProvider] ?? aiProvider}
+        activeLocalModel={activeLocalModel}
+        availableLocalModels={availableLocalModels}
+        loadedLocalModels={loadedLocalModels}
         monitorRunCount={monitorRuns.length}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSelectWorkspace={handleSelectWorkspace}
-        onSelectUser={handleSelectUser}
+        onChangeLocalModel={(m) => {
+          void handleChangeLocalModel(m);
+        }}
         onOpenManageUsers={() => setIsManageUsersOpen(true)}
+        onLogout={handleLogout}
         onNavigate={handleNavigate}
         onOpenNewWorkspace={() => setIsNewWorkspaceOpen(true)}
         onOpenEditStack={() => setIsEditStackOpen(true)}
@@ -796,42 +978,23 @@ export function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <KpiHeaderBand
           workspace={activeWorkspace}
-          viewMode={viewMode}
-          adminTab={adminTab}
+          activeUser={currentUser}
           searchQuery={searchQuery}
           sortOrder={sortOrder}
-          monitorRunCount={monitorRuns.length}
           onSearchChange={setSearchQuery}
           onCycleSort={handleCycleSort}
           onOpenEditStack={() => setIsEditStackOpen(true)}
+          onOpenManageUsers={() => setIsManageUsersOpen(true)}
           onToggleComposer={handleOpenComposer}
-          onToggleViewMode={() =>
-            setViewMode((prev) => (prev === 'user' ? 'admin' : 'user'))
-          }
-          onNavigate={handleNavigate}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
         <main className="flex-1 bg-white px-5 py-6 lg:px-8 lg:py-7">
-          {viewMode === 'user' ? (
-            <PublicBoardTab
-              workspace={activeWorkspace}
-              searchQuery={searchQuery}
-              isSubmitting={isAnalyzing}
-              analysisStage={analysisStage}
-              latestRun={
-                monitorRuns.find((r) => r.workspaceId === activeWorkspace.id) ??
-                monitorRuns[0] ??
-                null
-              }
-              onVote={handleVote}
-              onSubmitUserIdea={(text, dept) => handleSubmitIdea(text, activeUser.name, dept)}
-              onOpenMonitor={() => handleNavigate('admin', 'monitor')}
-            />
-          ) : adminTab === 'studio' ? (
+          {effectiveTab === 'studio' ? (
             <IdeaStudioTab
               workspace={activeWorkspace}
               adminRole={adminRole}
+              activeUser={currentUser}
               searchQuery={searchQuery}
               sortOrder={sortOrder}
               composerOpen={composerOpen}
@@ -841,7 +1004,8 @@ export function App() {
               lastBannerMessage={lastBannerMessage}
               onCloseComposer={() => setComposerOpen(false)}
               onOpenComposer={() => setComposerOpen(true)}
-              onSubmitIdea={(text, dept) => handleSubmitIdea(text, activeUser.name, dept)}
+              onSubmitIdea={(text, dept) => handleSubmitIdea(text, currentUser.name, dept)}
+              onVote={handleVote}
               onToggleBundlePublic={handleToggleBundlePublic}
               onEditBundle={handleEditBundle}
               onWaitBundle={handleWaitBundle}
@@ -849,11 +1013,58 @@ export function App() {
               onChangePublishPolicy={handleChangePublishPolicy}
               onOpenMemoryControls={() => setIsEditStackOpen(true)}
               onViewBlueprint={handleViewBlueprint}
-              onOpenMonitor={() => handleNavigate('admin', 'monitor')}
+              onOpenMonitor={() => handleNavigate('monitor')}
             />
-          ) : adminTab === 'tests' ? (
-            <TestsTab searchQuery={searchQuery} />
-          ) : adminTab === 'monitor' ? (
+          ) : effectiveTab === 'graph' ? (
+            <IdeaGraphTab
+              workspaces={workspaces}
+              activeWorkspace={activeWorkspace}
+              actorRole={adminRole}
+              searchQuery={searchQuery}
+              initialBundleId={selectedBundleId}
+              onSaveDeepResearch={handleSaveDeepResearch}
+              onEditBundle={(wsId, bundle) => {
+                setActiveWorkspaceId(wsId);
+                setSelectedBundleId(bundle.id);
+                setAdminTab('studio');
+              }}
+              onDeleteBundle={(wsId, bundle) => {
+                updateWorkspaceById(wsId, (ws) => ({
+                  ...ws,
+                  bundles: ws.bundles.filter((b) => b.id !== bundle.id),
+                }));
+              }}
+              onDeleteResearch={handleDeleteResearch}
+            />
+          ) : effectiveTab === 'statistics' ? (
+            <StatisticsTab
+              workspace={activeWorkspace}
+              adminRole={adminRole}
+              monitorRunCount={monitorRuns.length}
+              onNavigate={handleNavigate}
+            />
+          ) : effectiveTab === 'artist-research' ? (
+            <ArtistResearchTab
+              workspaceName={activeWorkspace.name}
+              workspaceArtists={activeFestivalLab.researchedArtists}
+              activeIterationName={activeIteration?.name ?? 'Iteration 1'}
+              optimizerArtistIds={activeIteration?.artistIds ?? []}
+              activeLocalModel={activeLocalModel}
+              availableLocalModels={availableLocalModels}
+              loadedLocalModels={loadedLocalModels}
+              onChangeLocalModel={handleChangeLocalModel}
+              onSaveWorkspaceArtist={handleSaveWorkspaceArtist}
+              onRemoveWorkspaceArtist={handleRemoveWorkspaceArtist}
+              onAddToOptimizer={handleAddToOptimizer}
+            />
+          ) : effectiveTab === 'lineup-optimizer' ? (
+            <LineupOptimizerTab
+              workspaceName={activeWorkspace.name}
+              lab={activeFestivalLab}
+              onUpdateLab={handleUpdateFestivalLab}
+              onGoToArtistResearch={() => setAdminTab('artist-research')}
+            />
+          ) : effectiveTab === 'monitor' ? (
             <MonitorTab
               workspaces={workspaces}
               activeWorkspace={activeWorkspace}
@@ -875,7 +1086,7 @@ export function App() {
         key={activeWorkspace.id}
         isOpen={isEditStackOpen}
         workspace={activeWorkspace}
-        isSuperAdmin={adminRole.kind === 'super_admin'}
+        isSuperAdmin={currentUser.role === 'admin'}
         onClose={() => setIsEditStackOpen(false)}
         onSaveProfile={handleSaveProfile}
         onClearWorkspaceMemory={handleClearWorkspaceMemory}
@@ -891,13 +1102,9 @@ export function App() {
         isOpen={isManageUsersOpen}
         workspaceName={activeWorkspace.name}
         departments={activeDepartments}
-        users={workspaceUsers}
-        activeUserId={activeUser.id}
-        isSuperAdmin={adminRole.kind === 'super_admin' && activeUser.role === 'super_admin'}
+        activeUser={currentUser}
         onClose={() => setIsManageUsersOpen(false)}
-        onSelectUser={handleSelectUser}
-        onCreateUser={handleCreateUser}
-        onDeleteUser={handleDeleteUser}
+        onActiveAccountUpdated={(updated) => setCurrentUser(updated)}
       />
     </div>
   );

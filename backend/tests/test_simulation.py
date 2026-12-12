@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase, TestCase
@@ -7,8 +8,9 @@ from pydantic import ValidationError
 
 from backend.main import create_app
 from backend.models.simulation import SchedulePlan, SimulationRequest
-from backend.services.artist_research import build_artist_service
-from backend.services.festival_state import FestivalStore
+from backend.providers.artists import LocalDatasetProvider, ManualInputProvider
+from backend.services.artist_research import ArtistResearchService
+from backend.services.festival_state import FestivalStore, ROOT
 from backend.services.forecast_service import ForecastService
 from backend.services.research_store import ResearchStore
 from backend.services.scheduling import InfeasibleSchedule
@@ -17,10 +19,18 @@ from backend.services.simulation_service import SimulationService
 
 def fixture(directory):
     path = Path(directory)
-    festival = FestivalStore(path / "festival.json")
-    research = build_artist_service(ResearchStore(path / "research.sqlite3"))
+    festival = FestivalStore(path / "festival.json", seed=ROOT / "data" / "festival_demo.json")
+    rstore = ResearchStore(path / "research.sqlite3")
+    research = ArtistResearchService(
+        rstore, None, LocalDatasetProvider(ROOT / "data" / "artist_demo.json"), ManualInputProvider(rstore),
+    )
     forecast = ForecastService(festival, research)
-    payload = forecast.defaults().model_dump(mode="json", exclude={"artists"})
+    demo_data = json.loads((ROOT / "data" / "forecast_demo.json").read_text(encoding="utf-8"))
+    payload = {
+        "market": demo_data["market"],
+        "lineups": demo_data["lineups"],
+        "settings": forecast.defaults().settings.model_dump(mode="json"),
+    }
     return festival, research, forecast, payload
 
 

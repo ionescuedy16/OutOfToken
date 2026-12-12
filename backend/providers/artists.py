@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -71,12 +72,26 @@ class MusicBrainzProvider:
         mbid = musicbrainz_id(artist_id.removeprefix("mb:"))
         data = self.http.get_json(
             f"{self.endpoint}/{mbid}", key="musicbrainz.org",
-            params={"fmt": "json"},
+            params={"fmt": "json", "inc": "url-rels+aliases"},
         )
         identity = self.candidate(data)
         if identity.id != artist_id:
             raise ProviderError("MusicBrainz returned a different identity")
-        return profile_from_candidate(identity, target_country)
+        # A curated Wikidata link lets web research reach the exact Wikipedia articles.
+        for relation in data.get("relations") or []:
+            target = ((relation or {}).get("url") or {}).get("resource", "") if isinstance(relation, dict) else ""
+            match = re.fullmatch(r"https://www\.wikidata\.org/wiki/(Q[1-9]\d{0,11})", target)
+            if relation.get("type") == "wikidata" and match:
+                identity.identifiers["wikidata"] = match[1]
+                break
+        artist = profile_from_candidate(identity, target_country)
+        from backend.models.contracts import ArtistIntelligence
+        aliases = unique_strings(row["name"] for row in data.get("aliases") or [] if isinstance(row, dict)
+                                 and row.get("type") == "Artist name" and isinstance(row.get("name"), str)
+                                 and len(row["name"].strip()) >= 4 and normalize(row["name"]) != normalize(artist.name))
+        if aliases:
+            artist.intelligence = ArtistIntelligence(aliases=aliases[:15])
+        return artist
 
 
 class LastFMProvider:

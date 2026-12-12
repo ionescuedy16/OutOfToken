@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { FeatureBundle, RawIdea, Workspace } from '../src/types';
-import { createSeedWorkspaces, DEFAULT_DEPARTMENTS } from '../src/data/seedWorkspaces';
+import type { Account, FeatureBundle, RawIdea, Workspace } from '../src/types';
+import { createSeedWorkspaces, DEFAULT_DEPARTMENTS } from '../src/data/seedWorkspaces.ts';
 
 const STATE_DIR = path.resolve(process.cwd(), '.bundleforge');
 const STATE_FILE = path.join(STATE_DIR, 'shared-state.json');
@@ -90,8 +90,9 @@ function persistStore() {
 
 export function toMobileWorkspaces(workspaces: Workspace[]): MobileWorkspaceDTO[] {
   return workspaces.map((ws) => {
-    const departments =
+    const rawDepts =
       ws.departments && ws.departments.length > 0 ? ws.departments : DEFAULT_DEPARTMENTS;
+    const departments = rawDepts.includes('Other') ? rawDepts : [...rawDepts, 'Other'];
     return {
       id: ws.id,
       name: ws.name,
@@ -132,10 +133,101 @@ export function getSharedState() {
   };
 }
 
-export function setSharedWorkspaces(workspaces: Workspace[], runs?: Array<Record<string, unknown>>) {
+export function setSharedWorkspaces(
+  workspaces: Workspace[],
+  runs?: Array<Record<string, unknown>>,
+  actor?: Account | null
+) {
+  let nextWorkspaces = workspaces;
+
+  if (actor && actor.role === 'departmentAdmin') {
+    const allowedDept = actor.department;
+    const incomingById = new Map(workspaces.map((w) => [w.id, w]));
+    nextWorkspaces = store.workspaces.map((existingWs) => {
+      const incoming = incomingById.get(existingWs.id);
+      if (!incoming) return existingWs;
+      const fallbackDept = existingWs.departments?.[0] ?? DEFAULT_DEPARTMENTS[0];
+      const isAllowedDept = (dept?: string) => {
+        const resolved = dept || fallbackDept;
+        return resolved === allowedDept || resolved === 'Other';
+      };
+
+      const preservedIdeas = existingWs.ideas.filter((i) => !isAllowedDept(i.department));
+      const allowedIncomingIdeas = incoming.ideas.filter((i) => isAllowedDept(i.department));
+
+      const preservedBundles = existingWs.bundles.filter((b) => !isAllowedDept(b.department));
+      const allowedIncomingBundles = incoming.bundles.filter((b) => isAllowedDept(b.department));
+
+      return {
+        ...existingWs,
+        ideas: [...allowedIncomingIdeas, ...preservedIdeas],
+        bundles: [...allowedIncomingBundles, ...preservedBundles],
+      };
+    });
+  } else if (actor && actor.role === 'member') {
+    const incomingById = new Map(workspaces.map((w) => [w.id, w]));
+    nextWorkspaces = store.workspaces.map((existingWs) => {
+      const incoming = incomingById.get(existingWs.id);
+      if (!incoming) return existingWs;
+
+      const existingIdeaIds = new Set(existingWs.ideas.map((i) => i.id));
+      const incomingIdeaById = new Map(incoming.ideas.map((i) => [i.id, i]));
+      const mergedIdeas = [
+        ...incoming.ideas.filter((i) => !existingIdeaIds.has(i.id)),
+        ...existingWs.ideas.map((orig) => {
+          const updated = incomingIdeaById.get(orig.id);
+          if (!updated) return orig;
+          if (orig.status === 'pending' && updated.status === 'bundled') {
+            return { ...orig, status: updated.status, bundleId: updated.bundleId };
+          }
+          return orig;
+        }),
+      ];
+
+      const existingBundleIds = new Set(existingWs.bundles.map((b) => b.id));
+      const incomingBundleById = new Map(incoming.bundles.map((b) => [b.id, b]));
+      const autoPublic = existingWs.canvasGate?.publishPolicy === 'auto_public';
+      const newBundles = incoming.bundles
+        .filter((b) => !existingBundleIds.has(b.id))
+        .map((b) => ({ ...b, isPublic: autoPublic ? true : false }));
+
+      const mergedBundles = [
+        ...newBundles,
+        ...existingWs.bundles.map((orig) => {
+          const updated = incomingBundleById.get(orig.id);
+          if (!updated) return orig;
+          const addedSources = updated.sourceIdeaIds.filter(
+            (id) => !orig.sourceIdeaIds.includes(id)
+          );
+          return {
+            ...orig,
+            upvotes: updated.upvotes,
+            hasUpvoted: updated.hasUpvoted,
+            userVote: updated.userVote,
+            sourceIdeaIds:
+              addedSources.length > 0
+                ? Array.from(new Set([...orig.sourceIdeaIds, ...addedSources]))
+                : orig.sourceIdeaIds,
+            title: addedSources.length > 0 ? updated.title : orig.title,
+            summary: addedSources.length > 0 ? updated.summary : orig.summary,
+            publicDescription:
+              addedSources.length > 0 ? updated.publicDescription : orig.publicDescription,
+            updatedAt: addedSources.length > 0 ? updated.updatedAt : orig.updatedAt,
+          };
+        }),
+      ];
+
+      return {
+        ...existingWs,
+        ideas: mergedIdeas,
+        bundles: mergedBundles,
+      };
+    });
+  }
+
   store = {
     version: store.version + 1,
-    workspaces,
+    workspaces: nextWorkspaces,
     runs: Array.isArray(runs) ? runs.slice(0, 40) : store.runs,
   };
   persistStore();

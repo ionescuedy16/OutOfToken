@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,9 +11,10 @@ from pydantic import ValidationError
 from backend.main import create_app
 from backend.models.contracts import ArtistEvidence, ArtistProfile, DataObservation, DataSource, DataStatus, HistoricalEvent
 from backend.models.forecast import ForecastRequest
-from backend.services.artist_research import build_artist_service
+from backend.providers.artists import LocalDatasetProvider, ManualInputProvider
+from backend.services.artist_research import ArtistResearchService
 from backend.services.audience import allocate_owners
-from backend.services.festival_state import FestivalStore
+from backend.services.festival_state import FestivalStore, ROOT
 from backend.services.forecast_evidence import comparison_distribution, distributions
 from backend.services.forecast_service import ForecastService
 from backend.services.history import read_history
@@ -29,10 +31,17 @@ class ForecastTests(TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        self.store = FestivalStore(root / "festival.json")
-        self.research = build_artist_service(ResearchStore(root / "research.sqlite3"))
+        self.store = FestivalStore(root / "festival.json", seed=ROOT / "data" / "festival_demo.json")
+        rstore = ResearchStore(root / "research.sqlite3")
+        self.research = ArtistResearchService(
+            rstore, None, LocalDatasetProvider(ROOT / "data" / "artist_demo.json"), ManualInputProvider(rstore),
+        )
         self.service = ForecastService(self.store, self.research)
-        self.defaults = self.service.defaults()
+        demo_data = json.loads((ROOT / "data" / "forecast_demo.json").read_text(encoding="utf-8"))
+        self.defaults = self.service.defaults().model_copy(update={
+            "market": ForecastRequest.model_fields["market"].annotation.model_validate(demo_data["market"]),
+            "lineups": demo_data["lineups"],
+        })
 
     def request(self, **overrides):
         base = self.defaults.model_dump(mode="json")
@@ -231,8 +240,12 @@ class ForecastApiTests(IsolatedAsyncioTestCase):
     async def test_defaults_compare_missing_profile_and_openapi(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
+            rstore = ResearchStore(root / "research.sqlite3")
             app = create_app(
-                FestivalStore(root / "festival.json"), build_artist_service(ResearchStore(root / "research.sqlite3")),
+                FestivalStore(root / "festival.json", seed=ROOT / "data" / "festival_demo.json"),
+                ArtistResearchService(
+                    rstore, None, LocalDatasetProvider(ROOT / "data" / "artist_demo.json"), ManualInputProvider(rstore),
+                ),
             )
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 self.assertEqual((await client.get("/api/health")).status_code, 200)

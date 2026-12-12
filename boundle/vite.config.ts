@@ -3,6 +3,14 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { reviewCanvasGate } from './server/canvasGateReview';
+import { runBundleDeepResearch, type DeepResearchInput } from './server/deepResearch';
+import {
+  clearSessionCookie,
+  defaultAuthStore,
+  parseSessionCookie,
+  setSessionCookie,
+  type AuthError,
+} from './server/auth';
 import {
   applyMobileCommit,
   applyMobileVote,
@@ -136,8 +144,15 @@ async function callLLM(
         choices?: Array<{ message?: { content?: string } }>;
       };
       const text = data.choices?.[0]?.message?.content;
-      if (!text) throw new Error('Empty OpenAI response');
-      return JSON.parse(text);
+      if (!text) throw new Error('Empty LLM response');
+      const cleaned = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      try {
+        return JSON.parse(cleaned);
+      } catch {
+        const match = cleaned.match(/\{[\s\S]*\}/);
+        if (match) return JSON.parse(match[0]);
+        throw new Error('Invalid JSON from LLM');
+      }
     }
 
     if (geminiKey) {
@@ -173,10 +188,16 @@ async function callLLM(
 }
 
 function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
-  const lmStudioModel = env.LM_STUDIO_MODEL || process.env.LM_STUDIO_MODEL || '';
+  let lmStudioModel = env.LM_STUDIO_MODEL || process.env.LM_STUDIO_MODEL || '';
   const openaiKey = env.OPENAI_API_KEY || process.env.OPENAI_API_KEY || '';
   const geminiKey = env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
-  const provider = lmStudioModel ? 'lmstudio' : openaiKey ? 'openai' : geminiKey ? 'gemini' : 'simulator';
+  const getProvider = () =>
+    lmStudioModel ? 'lmstudio' : openaiKey ? 'openai' : geminiKey ? 'gemini' : 'simulator';
+  const PRESET_LOCAL_MODELS = [
+    'google/gemma-4-e4b',
+    'qwen3.5-4b',
+    'unsloth/Qwen3.5-4B-MTP-GGUF:Q4_K_M',
+  ];
   const canvasGateRepo = env.CANVASGATE_REPO_PATH || process.env.CANVASGATE_REPO_PATH;
   const canvasGateModel = env.CANVASGATE_CODEX_MODEL || process.env.CANVASGATE_CODEX_MODEL;
   const codexExecutable = env.CANVASGATE_CODEX_BIN || process.env.CANVASGATE_CODEX_BIN;
@@ -187,26 +208,153 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
     name: 'bundleforge-api',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if (req.url?.startsWith('/api/shared/')) {
-          if (req.url === '/api/shared/state' && req.method === 'GET') {
+        const urlObj = new URL(req.url || '/', 'http://localhost');
+        const pathname = urlObj.pathname;
+
+        if (pathname.startsWith('/api/auth/')) {
+          const sessionToken = parseSessionCookie(req);
+          const actor = defaultAuthStore.getAccountBySessionToken(sessionToken);
+
+          const handleAuthError = (error: unknown) => {
+            const status =
+              typeof (error as AuthError)?.status === 'number'
+                ? (error as AuthError).status
+                : 400;
+            return sendJson(res, status, {
+              error: error instanceof Error ? error.message : 'Authentication error',
+            });
+          };
+
+          if (pathname === '/api/auth/me' && req.method === 'GET') {
+            return sendJson(res, 200, { user: actor });
+          }
+
+          if (pathname === '/api/auth/login' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req, 8_000);
+              const { account, token } = defaultAuthStore.login(
+                String(body.email ?? ''),
+                String(body.password ?? '')
+              );
+              setSessionCookie(res, token);
+              return sendJson(res, 200, { user: account });
+            } catch (error) {
+              return handleAuthError(error);
+            }
+          }
+
+          if (pathname === '/api/auth/logout' && req.method === 'POST') {
+            defaultAuthStore.logout(sessionToken);
+            clearSessionCookie(res);
+            return sendJson(res, 200, { ok: true });
+          }
+
+          if (pathname === '/api/auth/invitations/verify' && req.method === 'GET') {
+            const code = urlObj.searchParams.get('code') ?? '';
+            return sendJson(res, 200, defaultAuthStore.verifyInvitation(code));
+          }
+
+          if (pathname === '/api/auth/signup' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req, 8_000);
+              const { account, token } = defaultAuthStore.signupWithInvitation({
+                inviteCode: String(body.inviteCode ?? ''),
+                name: String(body.name ?? ''),
+                email: String(body.email ?? ''),
+                password: String(body.password ?? ''),
+              });
+              setSessionCookie(res, token);
+              return sendJson(res, 201, { user: account });
+            } catch (error) {
+              return handleAuthError(error);
+            }
+          }
+
+          if (pathname === '/api/auth/accounts' && req.method === 'GET') {
+            try {
+              return sendJson(res, 200, defaultAuthStore.listAccountsAndInvitations(actor));
+            } catch (error) {
+              return handleAuthError(error);
+            }
+          }
+
+          if (pathname === '/api/auth/invitations' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req, 8_000);
+              const email = typeof body.email === 'string' ? body.email : undefined;
+              const invitation = defaultAuthStore.createInvitation(actor, email);
+              return sendJson(res, 201, { invitation });
+            } catch (error) {
+              return handleAuthError(error);
+            }
+          }
+
+          if (pathname === '/api/auth/invitations/revoke' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req, 4_000);
+              const invitation = defaultAuthStore.revokeInvitation(
+                actor,
+                String(body.invitationId ?? '')
+              );
+              return sendJson(res, 200, { invitation });
+            } catch (error) {
+              return handleAuthError(error);
+            }
+          }
+
+          if (pathname === '/api/auth/accounts/role' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req, 4_000);
+              const account = defaultAuthStore.updateAccountRole(
+                actor,
+                String(body.accountId ?? ''),
+                String(body.role ?? ''),
+                typeof body.department === 'string' ? body.department : undefined
+              );
+              return sendJson(res, 200, { account });
+            } catch (error) {
+              return handleAuthError(error);
+            }
+          }
+
+          if (pathname === '/api/auth/accounts/delete' && req.method === 'POST') {
+            try {
+              const body = await readJsonBody(req, 4_000);
+              defaultAuthStore.deleteAccount(actor, String(body.accountId ?? ''));
+              return sendJson(res, 200, { ok: true });
+            } catch (error) {
+              return handleAuthError(error);
+            }
+          }
+
+          return next();
+        }
+
+        if (pathname.startsWith('/api/shared/')) {
+          if (pathname === '/api/shared/state' && req.method === 'GET') {
             return sendJson(res, 200, getSharedState());
           }
-          if (req.url === '/api/shared/workspaces' && req.method === 'POST') {
+          if (pathname === '/api/shared/workspaces' && req.method === 'POST') {
             try {
+              const sessionToken = parseSessionCookie(req);
+              const actor = defaultAuthStore.getAccountBySessionToken(sessionToken);
+              if (!actor) {
+                return sendJson(res, 401, { error: 'Sign in required to update workspaces.' });
+              }
               const body = await readJsonBody(req);
               const workspaces = Array.isArray(body.workspaces) ? (body.workspaces as Workspace[]) : null;
               if (!workspaces) return sendJson(res, 400, { error: 'Missing workspaces array' });
               const runs = Array.isArray(body.runs)
                 ? (body.runs as Array<Record<string, unknown>>)
                 : undefined;
-              return sendJson(res, 200, setSharedWorkspaces(workspaces, runs));
+              return sendJson(res, 200, setSharedWorkspaces(workspaces, runs, actor));
             } catch (error) {
               return sendJson(res, 400, {
                 error: error instanceof Error ? error.message : 'Invalid shared workspaces payload',
               });
             }
           }
-          if (req.url === '/api/shared/mobile-commit' && req.method === 'POST') {
+          if (pathname === '/api/shared/mobile-commit' && req.method === 'POST') {
             try {
               const body = (await readJsonBody(req)) as unknown as MobileCommitPayload;
               return sendJson(res, 200, applyMobileCommit(body));
@@ -216,7 +364,7 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
               });
             }
           }
-          if (req.url === '/api/shared/vote' && req.method === 'POST') {
+          if (pathname === '/api/shared/vote' && req.method === 'POST') {
             try {
               const body = await readJsonBody(req);
               if (
@@ -242,11 +390,81 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
 
         if (!req.url?.startsWith('/api/ai/')) return next();
 
+        const provider = getProvider();
+
         if (req.url === '/api/ai/status' && req.method === 'GET') {
           return sendJson(res, 200, {
             mode: provider === 'simulator' ? 'simulator' : 'live',
             provider,
+            activeModel: lmStudioModel || null,
           });
+        }
+
+        if (req.url === '/api/ai/models' && req.method === 'GET') {
+          const loadedModels: string[] = [];
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2000);
+            const resp = await fetch('http://127.0.0.1:1234/v1/models', { signal: ctrl.signal });
+            clearTimeout(timer);
+            if (resp.ok) {
+              const payload = (await resp.json()) as { data?: Array<{ id?: string }> };
+              for (const item of payload.data ?? []) {
+                if (item.id && !item.id.toLowerCase().includes('embed')) {
+                  loadedModels.push(item.id);
+                }
+              }
+            }
+          } catch {
+            // LM Studio offline or unreachable
+          }
+          const availableModels = Array.from(
+            new Set([
+              ...(lmStudioModel ? [lmStudioModel] : []),
+              ...loadedModels,
+              ...PRESET_LOCAL_MODELS,
+            ])
+          );
+          return sendJson(res, 200, {
+            activeModel: lmStudioModel || availableModels[0] || '',
+            loadedModels,
+            availableModels,
+          });
+        }
+
+        if (req.url === '/api/ai/model' && req.method === 'POST') {
+          try {
+            const body = await readJsonBody(req, 4_000);
+            const nextModel = String(body.model ?? '').trim();
+            if (!nextModel || nextModel.length > 160) {
+              return sendJson(res, 400, { error: 'Provide a valid model identifier.' });
+            }
+            lmStudioModel = nextModel;
+            let researchSynced = false;
+            try {
+              const ctrl = new AbortController();
+              const timer = setTimeout(() => ctrl.abort(), 2500);
+              const syncResp = await fetch('http://127.0.0.1:8000/api/research/local-model', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model: nextModel }),
+                signal: ctrl.signal,
+              });
+              clearTimeout(timer);
+              researchSynced = syncResp.ok;
+            } catch {
+              // Research backend optional
+            }
+            return sendJson(res, 200, {
+              activeModel: lmStudioModel,
+              provider: getProvider(),
+              researchSynced,
+            });
+          } catch (error) {
+            return sendJson(res, 400, {
+              error: error instanceof Error ? error.message : 'Failed to switch local model',
+            });
+          }
         }
 
         if (req.url === '/api/ai/canvasgate-review' && req.method === 'POST') {
@@ -499,6 +717,33 @@ Return ONLY valid JSON:
             return sendJson(res, 200, {
               fallback: true,
               error: error instanceof Error ? error.message : 'LLM call failed',
+            });
+          }
+        }
+
+        if (req.url === '/api/ai/deep-research' && req.method === 'POST') {
+          try {
+            const body = await readJsonBody(req, 64_000);
+            if (typeof body.bundleId !== 'string' || typeof body.bundleTitle !== 'string' || !body.bundleTitle.trim()) {
+              return sendJson(res, 400, { error: 'Provide bundleId and bundleTitle.' });
+            }
+            const input: DeepResearchInput = {
+              bundleId: body.bundleId,
+              bundleTitle: body.bundleTitle.trim(),
+              bundleSummary: typeof body.bundleSummary === 'string' ? body.bundleSummary : '',
+              domain: typeof body.domain === 'string' ? body.domain : '',
+              workspaceName: typeof body.workspaceName === 'string' ? body.workspaceName : 'Boundle',
+              techStack: Array.isArray(body.techStack) ? body.techStack.map(String).slice(0, 12) : [],
+              ideas: Array.isArray(body.ideas) ? body.ideas.map(String).slice(0, 20) : [],
+            };
+            const report = await runBundleDeepResearch(input, {
+              baseUrl: 'http://127.0.0.1:1234/v1',
+              model: lmStudioModel,
+            });
+            return sendJson(res, 200, { report });
+          } catch (error) {
+            return sendJson(res, 502, {
+              error: error instanceof Error ? error.message : 'Deep research failed.',
             });
           }
         }

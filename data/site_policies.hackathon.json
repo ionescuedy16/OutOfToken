@@ -1,0 +1,18 @@
+{
+  "ro.wikipedia.org": {
+    "terms_url": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "reviewed_on": "2026-12-12T00:00:00Z",
+    "allowed_path_prefixes": ["/wiki"],
+    "allow_ai": true,
+    "render_js": false
+  },
+  "en.wikipedia.org": {
+    "terms_url": "https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "reviewed_on": "2026-12-12T00:00:00Z",
+    "allowed_path_prefixes": ["/wiki"],
+    "allow_ai": true,
+    "render_js": false
+  }
+}

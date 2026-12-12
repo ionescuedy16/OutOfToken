@@ -29,24 +29,28 @@ class ProviderHttp:
         self.next_request = {}
         self.cooldowns = {}
 
+    def pace(self, key: str, interval: float):
+        """Wait for this key's next request slot. Raise while the key is in cooldown."""
+        with self.locks[key]:
+            now = time.monotonic()
+            if self.cooldowns.get(key, 0) > now:
+                raise ProviderError("Provider is in cooldown")
+            time.sleep(max(0, self.next_request.get(key, 0) - now))
+            self.next_request[key] = time.monotonic() + interval
+
     def fetch(
         self, method: str, url: str, *, key: str, interval=1.1, attempts=3,
         budget=None, max_bytes=1_000_000, allow_missing=False, timeout=8.0,
-        params=None, headers=None, extensions=None, json=None, content_types=None,
+        params=None, headers=None, extensions=None, json=None, data=None, content_types=None,
     ):
         for attempt in range(attempts):
             if budget:
                 budget.consume()
-            with self.locks[key]:
-                now = time.monotonic()
-                if self.cooldowns.get(key, 0) > now:
-                    raise ProviderError("Provider is in cooldown")
-                time.sleep(max(0, self.next_request.get(key, 0) - now))
-                self.next_request[key] = time.monotonic() + interval
+            self.pace(key, interval)
             try:
                 return self._request(
                     method, url, max_bytes, allow_missing, timeout, params,
-                    headers, extensions, json, content_types,
+                    headers, extensions, json, data, content_types,
                 )
             except httpx.HTTPStatusError as error:
                 if error.response.status_code not in {429, 500, 502, 503, 504}:
@@ -61,6 +65,11 @@ class ProviderHttp:
                     except (ValueError, TypeError, OverflowError):
                         delay = 60
                     delay = max(delay, interval)
+                    if delay <= 5 and attempt + 1 < attempts:
+                        # A short explicit wait (MusicBrainz sends 1 s when busy): honor it, then retry.
+                        with self.locks[key]:
+                            self.next_request[key] = time.monotonic() + delay
+                        continue
                     with self.locks[key]:
                         self.cooldowns[key] = time.monotonic() + delay
                     raise ProviderError("Provider requested a cooldown") from None
@@ -72,13 +81,13 @@ class ProviderHttp:
 
     def _request(
         self, method, url, max_bytes, allow_missing, timeout, params,
-        headers, extensions, json, content_types,
+        headers, extensions, json, data, content_types,
     ):
         with httpx.Client(
             timeout=timeout, trust_env=False, follow_redirects=False, transport=self.transport,
         ) as client:
             with client.stream(
-                method, url, params=params, extensions=extensions, json=json,
+                method, url, params=params, extensions=extensions, json=json, data=data,
                 headers={"User-Agent": self.user_agent, "Accept-Encoding": "identity", **(headers or {})},
             ) as response:
                 if allow_missing and response.status_code in {404, 410}:

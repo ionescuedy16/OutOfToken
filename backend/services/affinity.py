@@ -5,6 +5,7 @@ from backend.models.contracts import DataStatus
 from backend.models.forecast import AffinityCell, AffinityNetwork, ArtistEdge, ArtistSummary, FeatureScore
 from backend.providers.artists import normalize
 from backend.services.forecast_evidence import comparison_distribution, distributions
+from backend.services.market_history import artist_key
 
 WEIGHTS = {
     "genre": 0.30,
@@ -43,12 +44,24 @@ def summarize(artist):
     )
 
 
-def build_affinity(artists, events, preferences, as_of):
+def build_affinity(artists, events, preferences, as_of, country=None):
     geo = {artist.id: distributions(artist, "geographic_audience_share", as_of) for artist in artists}
     age = {artist.id: distributions(artist, "age_demographic_share", as_of) for artist in artists}
     history = defaultdict(set)
+    identities = Counter(artist_key(artist.name) for artist in artists)
+    for artist in artists:
+        if not artist.market or artist.market.country != country or identities[artist_key(artist.name)] != 1:
+            continue
+        for appearance in artist.market.appearances:
+            if (
+                appearance.kind == "festival" and appearance.edition_year and appearance.edition_year < as_of.year
+                and appearance.performance_status not in {"disputed", "cancelled"}
+            ):
+                history[artist.id].add((appearance.name, appearance.edition_year))
     for event in events:
-        if event.starts_at.date() < as_of and not event.id.startswith("demo-"):
+        if event.starts_at.date() < as_of and not event.id.startswith("demo-") and (
+            country is None or country == event.country
+        ):
             for artist_id in event.artist_ids:
                 history[artist_id].add(event.id)
     preference_vectors = defaultdict(dict)
@@ -134,3 +147,38 @@ def complete_link_groups(matrix):
             best = max(eligible, key=lambda group: min(matrix[index][other].score for other in group))
             best.append(index)
     return groups
+
+
+def explain_pair_overlap(artist_a, artist_b, cell: AffinityCell) -> dict:
+    features = cell.features
+    proxy = {key: value for key, value in features.items() if key != "co_appearance"}
+    total = sum(value.normalized_weight for value in proxy.values())
+    proxy_similarity = sum(value.normalized_weight * value.similarity for value in proxy.values()) / total if total else None
+    genre = features.get("genre")
+    events = features.get("co_appearance")
+    shared = sorted(normalized_set(artist_a.genres) & normalized_set(artist_b.genres))
+    reasons = ["Shared genres: " + ", ".join(shared[:4])] if shared else []
+    if events:
+        reasons.append("Shared event listings describe artist co-appearance.")
+    if "organizer_preferences" in features:
+        reasons.append("Organizer segment preferences contribute to proxy similarity.")
+    if "geography" in features:
+        reasons.append("Comparable geographic distributions contribute to proxy similarity.")
+    if "similar_artists" in features and features["similar_artists"].similarity > 0:
+        reasons.append("Catalog recommendations list these artists as similar.")
+    return {
+        "artist_a_id": artist_a.id,
+        "artist_a_name": artist_a.name,
+        "artist_b_id": artist_b.id,
+        "overlap_score": cell.score,
+        "confidence": cell.confidence,
+        "observed_overlap": None,
+        "measured_listener_overlap": None,
+        "estimated_coattendance": None,
+        "co_appearance_similarity": events.similarity if events else None,
+        "genre_similarity": genre.similarity if genre else None,
+        "proxy_similarity": proxy_similarity,
+        "features": {key: value.model_dump() for key, value in features.items()},
+        "explanation": " ".join(reasons) or "No comparable artist evidence.",
+        "is_estimate": True,
+    }

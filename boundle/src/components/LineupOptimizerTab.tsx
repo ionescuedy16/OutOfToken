@@ -1,0 +1,764 @@
+import { useEffect, useState } from 'react';
+import {
+  Calendar,
+  Play,
+  Loader2,
+  Plus,
+  Trash2,
+  AlertTriangle,
+  CheckCircle2,
+  Sparkles,
+  X,
+  Copy,
+  Pencil,
+} from 'lucide-react';
+import type { LineupIteration, WorkspaceArtistRef, WorkspaceFestivalLab } from '../types';
+import {
+  addFestivalStage,
+  deleteFestivalStage,
+  fetchFestivalConfig,
+  runParetoOptimization,
+  updateFestivalTickets,
+  type FestivalConfig,
+} from '../services/crowdosApi';
+
+interface LineupOptimizerTabProps {
+  workspaceName: string;
+  lab: WorkspaceFestivalLab;
+  onUpdateLab: (updater: (prev: WorkspaceFestivalLab) => WorkspaceFestivalLab) => void;
+  onGoToArtistResearch: () => void;
+}
+
+interface ScheduledSlot {
+  performance_id?: string;
+  artist_id: string;
+  artist_name?: string;
+  stage_id: string;
+  stage_name?: string;
+  day: number;
+  start_minute: number;
+  end_minute: number;
+  mean_crowd?: number;
+  peak_crowd?: number;
+  stage_capacity?: number;
+  rationale?: string;
+}
+
+function fmtMin(m: number): string {
+  const h = Math.floor(m / 60) % 24;
+  const mm = m % 60;
+  return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function defaultStartDate(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 90);
+  return d.toISOString().slice(0, 10);
+}
+
+export function LineupOptimizerTab({
+  workspaceName,
+  lab,
+  onUpdateLab,
+  onGoToArtistResearch,
+}: LineupOptimizerTabProps) {
+  const [festival, setFestival] = useState<FestivalConfig | null>(null);
+  const [ticketsSold, setTicketsSold] = useState(40000);
+  const [ticketInventory, setTicketInventory] = useState(150000);
+  const [newStageName, setNewStageName] = useState('');
+  const [newStageCap, setNewStageCap] = useState(25000);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
+
+  const activeIteration: LineupIteration =
+    lab.iterations.find((it) => it.id === lab.activeIterationId) ?? lab.iterations[0];
+
+  const updateActiveIteration = (updater: (it: LineupIteration) => LineupIteration) => {
+    onUpdateLab((prev) => ({
+      ...prev,
+      iterations: prev.iterations.map((it) =>
+        it.id === activeIteration.id
+          ? { ...updater(it), updatedAt: new Date().toISOString() }
+          : it
+      ),
+    }));
+  };
+
+  useEffect(() => {
+    fetchFestivalConfig()
+      .then((f) => {
+        setFestival(f);
+        if (f.tickets_sold.value != null) setTicketsSold(f.tickets_sold.value);
+        if (f.ticket_inventory.value != null) setTicketInventory(f.ticket_inventory.value);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleNewIteration = () => {
+    const nextNum = lab.iterations.length + 1;
+    const now = new Date().toISOString();
+    const created: LineupIteration = {
+      id: `iter-${Date.now()}`,
+      name: `Iteration ${nextNum}`,
+      createdAt: now,
+      updatedAt: now,
+      startDate: activeIteration?.startDate || defaultStartDate(),
+      days: activeIteration?.days || 3,
+      country: activeIteration?.country || 'RO',
+      artistIds: [],
+      userGoal: '',
+      priorities: {
+        audience_satisfaction: 0.35,
+        audience_distribution: 0.25,
+        artist_exposure: 0.15,
+        genre_diversity: 0.15,
+        operational_feasibility: 0.1,
+      },
+      result: null,
+    };
+    onUpdateLab((prev) => ({
+      ...prev,
+      iterations: [...prev.iterations, created],
+      activeIterationId: created.id,
+    }));
+  };
+
+  const handleDuplicateIteration = () => {
+    const now = new Date().toISOString();
+    const copy: LineupIteration = {
+      ...activeIteration,
+      id: `iter-${Date.now()}`,
+      name: `${activeIteration.name} (Copy)`,
+      createdAt: now,
+      updatedAt: now,
+      artistIds: [...activeIteration.artistIds],
+      priorities: { ...activeIteration.priorities },
+      result: null,
+    };
+    onUpdateLab((prev) => ({
+      ...prev,
+      iterations: [...prev.iterations, copy],
+      activeIterationId: copy.id,
+    }));
+  };
+
+  const handleRenameIteration = () => {
+    const next = window.prompt('Rename lineup iteration:', activeIteration.name)?.trim();
+    if (!next) return;
+    updateActiveIteration((it) => ({ ...it, name: next }));
+  };
+
+  const handleDeleteIteration = (id: string) => {
+    if (lab.iterations.length <= 1) return;
+    if (!window.confirm('Delete this lineup iteration?')) return;
+    onUpdateLab((prev) => {
+      const remaining = prev.iterations.filter((it) => it.id !== id);
+      return {
+        ...prev,
+        iterations: remaining,
+        activeIterationId:
+          prev.activeIterationId === id ? remaining[0].id : prev.activeIterationId,
+      };
+    });
+  };
+
+  const handleSaveTickets = async () => {
+    try {
+      const updated = await updateFestivalTickets(ticketsSold, ticketInventory);
+      setFestival(updated);
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update tickets.');
+    }
+  };
+
+  const handleAddStage = async () => {
+    if (!newStageName.trim() || newStageCap <= 0) return;
+    try {
+      const updated = await addFestivalStage(newStageName.trim(), newStageCap, 0.5, 0.5);
+      setFestival(updated);
+      setNewStageName('');
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add stage.');
+    }
+  };
+
+  const handleDeleteStage = async (stageId: string) => {
+    try {
+      const updated = await deleteFestivalStage(stageId);
+      setFestival(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove stage.');
+    }
+  };
+
+  const handleOptimize = async () => {
+    const ids = activeIteration.artistIds;
+    if (ids.length < 2) {
+      setError('Select at least 2 researched artists in this iteration to run optimization.');
+      return;
+    }
+    setRunning(true);
+    setError('');
+    try {
+      const start = new Date(`${activeIteration.startDate}T00:00:00Z`);
+      const end = new Date(start);
+      end.setUTCDate(end.getUTCDate() + Math.max(1, activeIteration.days) - 1);
+      const endsOn = end.toISOString().slice(0, 10);
+      const today = new Date().toISOString().slice(0, 10);
+
+      // ForecastCompareRequest requires at least 2 lineups (active iteration + baseline reference)
+      const otherIter = lab.iterations.find(
+        (it) => it.id !== activeIteration.id && it.artistIds.length >= 1
+      );
+      const baselineArtistIds =
+        otherIter && otherIter.artistIds.join(',') !== ids.join(',')
+          ? otherIter.artistIds
+          : ids.slice(0, Math.max(1, ids.length - 1));
+      const baselineName =
+        otherIter && otherIter.artistIds.join(',') !== ids.join(',')
+          ? otherIter.name
+          : 'Baseline Reference';
+
+      const allCandidateIds = Array.from(new Set([...ids, ...baselineArtistIds]));
+
+      const payload = {
+        user_goal: activeIteration.userGoal.trim(),
+        priorities: { ...activeIteration.priorities, financial_performance: 0.0 },
+        simulation: {
+          lineup_index: 0,
+          forecast: {
+            market: {
+              country: activeIteration.country,
+              location: 'Costinești',
+              forecast_date: today,
+              starts_on: activeIteration.startDate,
+              ends_on: endsOn,
+              population: 1_800_000,
+            },
+            candidate_artist_ids: allCandidateIds,
+            committed_artist_ids: [],
+            lineups: [
+              { name: activeIteration.name, artist_ids: ids },
+              { name: baselineName, artist_ids: baselineArtistIds },
+            ],
+            settings: { samples: 0 },
+          },
+        },
+      };
+
+      const res = await runParetoOptimization(payload);
+      updateActiveIteration((it) => ({ ...it, result: res }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Optimization failed.');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const result = activeIteration.result ?? null;
+  const rec = (result?.recommended as Record<string, unknown> | undefined) ?? null;
+  const schedule = ((rec?.schedule as ScheduledSlot[] | undefined) ??
+    (result?.recommended_schedule as ScheduledSlot[] | undefined) ??
+    []) as ScheduledSlot[];
+  const scores = (rec?.objectives as Record<string, number> | undefined) ?? null;
+  const validation =
+    (rec?.validation as { feasible?: boolean; issues?: string[] } | undefined) ?? null;
+  const critique =
+    (result?.strategy_explanation as string | undefined) ||
+    ((result?.ai_critique as { summary?: string } | undefined)?.summary ?? '');
+
+  const artistMap = new Map<string, WorkspaceArtistRef>(
+    lab.researchedArtists.map((a) => [a.id, a])
+  );
+  const stageById = new Map<string, { name: string; cap: number }>(
+    (festival?.stages ?? []).map((s) => [s.id, { name: s.name, cap: s.capacity.value ?? 0 }])
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EAEAE4] pb-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold tracking-tight text-[#141414]">
+              Lineup &amp; Schedule Optimizer
+            </h2>
+            <span className="rounded-md border border-[#DFDED7] bg-[#F6F5EF] px-2 py-0.5 text-[11px] font-semibold text-[#4A4A46]">
+              Workspace: {workspaceName}
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs text-[#62625E]">
+            Create and compare multiple lineup iterations saved exclusively inside{' '}
+            <strong>{workspaceName}</strong>.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onGoToArtistResearch}
+          className="rounded-xl border border-[#DFDED7] bg-white px-3 py-1.5 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
+        >
+          + Research Artists for {workspaceName}
+        </button>
+      </div>
+
+      {/* Multi-Iteration Switcher Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E7E6E0] bg-white p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {lab.iterations.map((it) => {
+            const active = it.id === activeIteration.id;
+            return (
+              <div
+                key={it.id}
+                className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  active
+                    ? 'border-[#141414] bg-[#141414] text-white'
+                    : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#141414] hover:border-[#141414]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateLab((prev) => ({ ...prev, activeIterationId: it.id }))
+                  }
+                  className="flex items-center gap-1.5"
+                >
+                  <span>{it.name}</span>
+                  <span
+                    className={`rounded px-1 py-0.2 font-mono text-[10px] ${
+                      active ? 'bg-white/20 text-white' : 'bg-[#EAEAE4] text-[#52524E]'
+                    }`}
+                  >
+                    {it.artistIds.length}
+                  </span>
+                  {it.result && (
+                    <CheckCircle2
+                      className={`h-3 w-3 ${active ? 'text-emerald-300' : 'text-emerald-600'}`}
+                    />
+                  )}
+                </button>
+                {lab.iterations.length > 1 && (
+                  <button
+                    type="button"
+                    title="Delete iteration"
+                    onClick={() => handleDeleteIteration(it.id)}
+                    className="ml-1 rounded p-0.5 opacity-60 hover:opacity-100"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleRenameIteration}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#DFDED7] bg-white px-2.5 py-1.5 text-xs font-medium text-[#141414] hover:border-[#141414]"
+          >
+            <Pencil className="h-3 w-3" />
+            Rename
+          </button>
+          <button
+            type="button"
+            onClick={handleDuplicateIteration}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#DFDED7] bg-white px-2.5 py-1.5 text-xs font-medium text-[#141414] hover:border-[#141414]"
+          >
+            <Copy className="h-3 w-3" />
+            Duplicate
+          </button>
+          <button
+            type="button"
+            onClick={handleNewIteration}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#141414] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#2A2A2A]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Iteration
+          </button>
+        </div>
+      </div>
+
+      {/* Lineup Picker + Festival Config */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Selected Artists for Active Iteration */}
+        <div className="space-y-3 rounded-2xl border border-[#E7E6E0] bg-[#F6F5EF] p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A4A46]">
+              {activeIteration.name} — Lineup ({activeIteration.artistIds.length})
+            </h3>
+            <span className="text-[11px] text-[#7A7973]">Minimum 2 artists</span>
+          </div>
+
+          {activeIteration.artistIds.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#DFDED7] bg-white p-3 text-xs text-[#7A7973]">
+              No artists in <strong>{activeIteration.name}</strong> yet. Pick from{' '}
+              <strong>{workspaceName}</strong> researched artists below or research new ones.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {activeIteration.artistIds.map((id) => {
+                const ref = artistMap.get(id);
+                return (
+                  <span
+                    key={id}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-[#141414] px-2.5 py-1 text-xs font-medium text-white"
+                  >
+                    {ref?.name ?? id}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${ref?.name ?? id}`}
+                      onClick={() =>
+                        updateActiveIteration((it) => ({
+                          ...it,
+                          artistIds: it.artistIds.filter((x) => x !== id),
+                        }))
+                      }
+                      className="rounded hover:bg-white/20"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {lab.researchedArtists.length > 0 && (
+            <div className="pt-1">
+              <div className="mb-1.5 text-[11px] font-medium text-[#62625E]">
+                Add from {workspaceName} researched artists:
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {lab.researchedArtists
+                  .filter((a) => !activeIteration.artistIds.includes(a.id))
+                  .map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() =>
+                        updateActiveIteration((it) => ({
+                          ...it,
+                          artistIds: [...it.artistIds, a.id],
+                        }))
+                      }
+                      className="rounded-lg border border-[#DFDED7] bg-white px-2.5 py-1 text-xs font-medium text-[#141414] transition hover:border-[#141414]"
+                    >
+                      + {a.name}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Festival Dates, Tickets & Stages */}
+        <div className="space-y-3 rounded-2xl border border-[#E7E6E0] bg-[#F6F5EF] p-4">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#4A4A46]">
+            <Calendar className="h-3.5 w-3.5" />
+            Festival Window, Tickets &amp; Stages
+          </h3>
+
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-[11px] font-medium text-[#4A4A46]">
+              Start Date
+              <input
+                type="date"
+                value={activeIteration.startDate}
+                onChange={(e) =>
+                  updateActiveIteration((it) => ({ ...it, startDate: e.target.value }))
+                }
+                className="mt-1 w-full rounded-lg border border-[#DFDED7] bg-white px-2 py-1.5 text-xs text-[#141414]"
+              />
+            </label>
+            <label className="text-[11px] font-medium text-[#4A4A46]">
+              Days (1–7)
+              <input
+                type="number"
+                min={1}
+                max={7}
+                value={activeIteration.days}
+                onChange={(e) =>
+                  updateActiveIteration((it) => ({
+                    ...it,
+                    days: Math.max(1, Math.min(7, Number(e.target.value) || 1)),
+                  }))
+                }
+                className="mt-1 w-full rounded-lg border border-[#DFDED7] bg-white px-2 py-1.5 text-xs text-[#141414]"
+              />
+            </label>
+            <label className="text-[11px] font-medium text-[#4A4A46]">
+              Country
+              <input
+                type="text"
+                maxLength={2}
+                value={activeIteration.country}
+                onChange={(e) =>
+                  updateActiveIteration((it) => ({
+                    ...it,
+                    country: e.target.value.toUpperCase(),
+                  }))
+                }
+                className="mt-1 w-full rounded-lg border border-[#DFDED7] bg-white px-2 py-1.5 font-mono text-xs uppercase text-[#141414]"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex-1 text-[11px] font-medium text-[#4A4A46]">
+              Tickets Sold
+              <input
+                type="number"
+                min={0}
+                value={ticketsSold}
+                onChange={(e) => setTicketsSold(Number(e.target.value) || 0)}
+                className="mt-1 w-full rounded-lg border border-[#DFDED7] bg-white px-2 py-1.5 text-xs text-[#141414]"
+              />
+            </label>
+            <label className="flex-1 text-[11px] font-medium text-[#4A4A46]">
+              Max Inventory
+              <input
+                type="number"
+                min={1}
+                value={ticketInventory}
+                onChange={(e) => setTicketInventory(Number(e.target.value) || 1)}
+                className="mt-1 w-full rounded-lg border border-[#DFDED7] bg-white px-2 py-1.5 text-xs text-[#141414]"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={handleSaveTickets}
+              className="rounded-lg border border-[#DFDED7] bg-white px-3 py-1.5 text-xs font-medium text-[#141414] hover:border-[#141414]"
+            >
+              Save
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            {(festival?.stages ?? []).map((st) => (
+              <div
+                key={st.id}
+                className="flex items-center justify-between rounded-lg border border-[#EAEAE4] bg-white px-2.5 py-1.5 text-xs"
+              >
+                <span className="font-medium text-[#141414]">
+                  {st.name}{' '}
+                  <span className="font-mono text-[11px] text-[#62625E]">
+                    ({(st.capacity.value ?? 0).toLocaleString()} cap)
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteStage(st.id)}
+                  className="rounded p-1 text-[#8A8983] hover:text-red-700"
+                  title="Remove stage"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+            <div className="flex gap-1.5 pt-1">
+              <input
+                type="text"
+                value={newStageName}
+                onChange={(e) => setNewStageName(e.target.value)}
+                placeholder="New stage name"
+                className="flex-1 rounded-lg border border-[#DFDED7] bg-white px-2.5 py-1.5 text-xs text-[#141414]"
+              />
+              <input
+                type="number"
+                min={500}
+                value={newStageCap}
+                onChange={(e) => setNewStageCap(Number(e.target.value) || 0)}
+                className="w-24 rounded-lg border border-[#DFDED7] bg-white px-2 py-1.5 text-xs text-[#141414]"
+              />
+              <button
+                type="button"
+                onClick={handleAddStage}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#141414] px-2.5 py-1.5 text-xs font-medium text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Stage
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Priorities & Run Button */}
+      <div className="space-y-3 rounded-2xl border border-[#E7E6E0] bg-white p-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          {(
+            [
+              ['audience_satisfaction', 'Satisfaction'],
+              ['audience_distribution', 'Crowd Balance'],
+              ['artist_exposure', 'Exposure'],
+              ['genre_diversity', 'Diversity'],
+              ['operational_feasibility', 'Feasibility'],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="text-[11px] font-medium text-[#4A4A46]">
+              <div className="flex justify-between">
+                <span>{label}</span>
+                <span className="font-mono">
+                  {Math.round(activeIteration.priorities[key] * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={activeIteration.priorities[key]}
+                onChange={(e) =>
+                  updateActiveIteration((it) => ({
+                    ...it,
+                    priorities: { ...it.priorities, [key]: Number(e.target.value) },
+                  }))
+                }
+                className="mt-1 w-full accent-[#141414]"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            type="text"
+            value={activeIteration.userGoal}
+            onChange={(e) =>
+              updateActiveIteration((it) => ({ ...it, userGoal: e.target.value }))
+            }
+            placeholder="Optional organizer goal (e.g. Put headliners on Main Stage on separate evenings)"
+            className="min-w-[240px] flex-1 rounded-xl border border-[#DFDED7] bg-[#FAFAF7] px-3 py-2 text-xs text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={running || activeIteration.artistIds.length < 2}
+            onClick={handleOptimize}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#141414] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#2A2A2A] disabled:opacity-50"
+          >
+            {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+            Optimize {activeIteration.name}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          {error}
+        </div>
+      )}
+
+      {/* Results Timetable & Critique */}
+      {result && (
+        <div className="space-y-4 rounded-2xl border border-[#E7E6E0] bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAEAE4] pb-3">
+            <h3 className="text-base font-semibold text-[#141414]">
+              {activeIteration.name} — Optimized Schedule ({schedule.length} sets)
+            </h3>
+            {validation && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                  validation.feasible
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-amber-200 bg-amber-50 text-amber-800'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {validation.feasible ? 'Feasible Schedule' : 'Review Warnings'}
+              </span>
+            )}
+          </div>
+
+          {scores && (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              {Object.entries(scores)
+                .slice(0, 5)
+                .map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="rounded-xl border border-[#E7E6E0] bg-[#FAFAF7] p-2.5 text-center"
+                  >
+                    <div className="text-[10.5px] uppercase tracking-wider text-[#7A7973]">
+                      {k.replaceAll('_', ' ')}
+                    </div>
+                    <div className="mt-0.5 font-mono text-base font-bold text-[#141414]">
+                      {typeof v === 'number' ? `${Math.round(v * 100)}%` : String(v)}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+
+          {schedule.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#EAEAE4] text-[11px] uppercase tracking-wider text-[#7A7973]">
+                    <th className="py-2 pr-3">Artist</th>
+                    <th className="py-2 pr-3">Day &amp; Time</th>
+                    <th className="py-2 pr-3">Stage</th>
+                    <th className="py-2 pr-3">Modeled Load</th>
+                    <th className="py-2">Rationale</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAEAE4]">
+                  {schedule.map((slot, idx) => {
+                    const st = stageById.get(slot.stage_id);
+                    const cap = slot.stage_capacity ?? st?.cap ?? 0;
+                    const peak = slot.peak_crowd ?? slot.mean_crowd ?? 0;
+                    const pct = cap > 0 ? Math.round((peak / cap) * 100) : 0;
+                    return (
+                      <tr key={idx}>
+                        <td className="py-2.5 pr-3 font-semibold text-[#141414]">
+                          {slot.artist_name || artistMap.get(slot.artist_id)?.name || slot.artist_id}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-[#4A4A46]">
+                          Day {slot.day} · {fmtMin(slot.start_minute)}–{fmtMin(slot.end_minute)}
+                        </td>
+                        <td className="py-2.5 pr-3 text-[#141414]">
+                          {slot.stage_name || st?.name || slot.stage_id}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-2">
+                            <div className="h-2 w-20 overflow-hidden rounded-full bg-[#EAEAE4]">
+                              <div
+                                className={`h-full ${pct > 95 ? 'bg-red-600' : 'bg-[#141414]'}`}
+                                style={{ width: `${Math.min(100, pct)}%` }}
+                              />
+                            </div>
+                            <span className="font-mono text-[11px] text-[#4A4A46]">
+                              {pct}% ({Math.round(peak).toLocaleString()} / {cap.toLocaleString()})
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 text-[#52524E]">
+                          {slot.rationale || 'Optimized for stage capacity & crowd balance.'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {critique && (
+            <div className="rounded-xl border border-[#E7E6E0] bg-[#F6F5EF] p-4">
+              <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#4A4A46]">
+                <Sparkles className="h-3.5 w-3.5" />
+                AI Strategy Review
+              </div>
+              <p className="whitespace-pre-line text-xs leading-relaxed text-[#2A2A2A]">
+                {critique}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -505,3 +505,56 @@ export function computeBundleROI(
     churnReason,
   };
 }
+
+export interface LocalModelsInfo {
+  activeModel: string;
+  loadedModels: string[];
+  availableModels: string[];
+}
+
+export async function fetchLocalModels(): Promise<LocalModelsInfo> {
+  try {
+    const res = await fetch('/api/ai/models');
+    if (res.ok) {
+      return (await res.json()) as LocalModelsInfo;
+    }
+  } catch {
+    // Offline fallback
+  }
+  return {
+    activeModel: 'google/gemma-4-e4b',
+    loadedModels: [],
+    availableModels: ['google/gemma-4-e4b', 'qwen3.5-4b'],
+  };
+}
+
+export async function setActiveLocalModel(model: string): Promise<{
+  activeModel: string;
+  provider: string;
+  researchSynced: boolean;
+}> {
+  const res = await fetch('/api/ai/model', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  });
+  if (!res.ok) {
+    throw new Error('Failed to switch local model');
+  }
+  return (await res.json()) as {
+    activeModel: string;
+    provider: string;
+    researchSynced: boolean;
+  };
+}
+
+export function formatShortModelName(model: string): string {
+  const lower = model.toLowerCase();
+  if (lower.includes('gemma-4') || lower.includes('gemma4')) return 'Gemma 4';
+  if (lower.includes('gemma')) return 'Gemma';
+  if (lower.includes('qwen3.5') || lower.includes('qwen-3.5')) return 'Qwen 3.5';
+  if (lower.includes('qwen')) return 'Qwen';
+  if (lower.includes('llama')) return 'Llama';
+  const last = model.split('/').pop() || model;
+  return last.length > 18 ? `${last.slice(0, 16)}…` : last;
+}

@@ -3,9 +3,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from backend.services.forecast_evidence import AGE_BANDS
+
 MUSIC = ("electronic", "urban", "guitar", "mixed")
 GEOGRAPHIES = ("local", "regional", "travel")
-AGE_GROUPS = ("under18", "18-24", "25-34", "35-44", "45+")
+AGE_GROUPS = AGE_BANDS
 
 # These rows are assumptions for a synthetic market.
 MUSIC_WEIGHTS = np.array([0.32, 0.27, 0.23, 0.18])
@@ -77,6 +79,22 @@ def genre_vector(artist):
     return flags / flags.sum() if flags.any() else None
 
 
+def _mainstream_crossover(artist) -> float:
+    """Bounded crossover draw [0, 0.45] for verified high-reach streaming artists.
+
+    Global superstars (e.g., 20M-70M+ Spotify monthly listeners) draw festivalgoers
+    across genres rather than only pure genre diehards. Returns 0 when no verified
+    Spotify monthly listener metric is present.
+    """
+    import math
+    for key, item in (artist.metrics or {}).items():
+        metric_name = getattr(item, "metric", key)
+        if metric_name == "spotify_monthly_listeners" and item.value is not None and item.value >= 1_000_000:
+            # 1M -> 0.00, 10M -> 0.22, 30M -> 0.33, 67M -> 0.40, 100M+ -> 0.44
+            return min(0.45, max(0.0, (math.log10(float(item.value)) - 6.0) * 0.22))
+    return 0.0
+
+
 def build_audience(market, settings, artists, organizer_preferences):
     geography = tuple(region for region in GEOGRAPHIES for _ in MUSIC)
     ids = tuple(f"{region}-{style}" for region in GEOGRAPHIES for style in MUSIC)
@@ -90,7 +108,9 @@ def build_audience(market, settings, artists, organizer_preferences):
     preferences = np.empty((len(ids), len(artists)))
     for index, artist in enumerate(artists):
         vector = genre_vector(artist)
-        values = 0.12 + 0.8 * (music @ vector) if vector is not None else np.full(len(ids), 0.36)
+        crossover = _mainstream_crossover(artist)
+        base_values = 0.12 + 0.8 * (music @ vector) if vector is not None else np.full(len(ids), 0.36)
+        values = np.clip(base_values + crossover * (1.0 - base_values), 0.0, 0.98)
         explicit = organizer_preferences[artist.id]
         preferences[:, index] = [explicit.get(segment, float(value)) for segment, value in zip(ids, values)]
     baseline_interest = np.clip(settings.baseline_interest * np.tile([1.10, 0.98, 0.94, 1.0], 3), 0, 1)

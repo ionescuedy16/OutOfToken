@@ -49,6 +49,7 @@ class LocalModelClient:
         # A 4B model on a laptop serves one request well; parallel calls only add memory pressure.
         self.inference = threading.Lock()
         self._ready_until = 0.0
+        self.last_usage = None
 
     def _headers(self):
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
@@ -111,6 +112,8 @@ class LocalModelClient:
                 data = json.loads(raw)
             except ValueError:
                 raise ProviderError("LM Studio returned invalid JSON") from None
+        # Kept for diagnostics: reasoning_tokens stays 0 when thinking is disabled.
+        self.last_usage = data.get("usage") if isinstance(data, dict) else None
         try:
             message = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError):

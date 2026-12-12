@@ -1,5 +1,6 @@
 from datetime import date
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, HttpUrl, model_validator
 
@@ -50,12 +51,26 @@ class DataObservation(Contract):
         return self
 
 
+class ProviderMeasurement(Contract):
+    endpoint: str
+    field: str
+    reported_at: str
+    check: Literal["provider_reported", "consistent", "incompatible", "conflict"]
+
+
 class ArtistEvidence(DataObservation):
     metric: str = Field(min_length=1)
     geographic_scope: str = Field(min_length=1)
     period: str | None
     evidence_excerpt: str | None
     confidence_explanation: str = Field(min_length=1)
+    provider_measurement: ProviderMeasurement | None = None
+    # How CROWDOS checked the value, separate from the data status:
+    # provider_consistent / provider_unpaired / provider_conflict (Soundcharts paired checks),
+    # page_verbatim (local pipeline: excerpt found on the downloaded page),
+    # cited_quote (OpenAI: cited URL returned by web search, number literal in the quote),
+    # organizer_dataset (CSV or organizer input), unavailable.
+    validation_status: str | None = None
 
     @model_validator(mode="after")
     def check_evidence(self):
@@ -76,6 +91,9 @@ class EventAppearance(Contract):
     source: DataSource
     status: DataStatus
     evidence_excerpt: str | None = None
+    kind: str | None = None
+    edition_year: int | None = None
+    performance_status: str | None = None
 
 
 class ArtistImage(Contract):
@@ -90,6 +108,93 @@ class ArtistImage(Contract):
         if not self.credit.strip() or not self.rights.strip():
             raise ValueError("Artist image requires attribution and usage rights")
         return self
+
+
+class MarketSignal(Contract):
+    kind: str
+    score: FiniteFloat = Field(ge=0, le=1)
+    weight: FiniteFloat = Field(gt=0, le=1)
+    explanation: str
+    sources: list[DataSource]
+
+
+class MarketRelevance(Contract):
+    score: FiniteFloat | None = Field(ge=0, le=100)
+    status: DataStatus
+    completeness: FiniteFloat = Field(ge=0, le=1)
+    confidence: FiniteFloat = Field(ge=0, le=1)
+    signals: list[MarketSignal]
+    method: str
+
+
+class FestivalEditionObservation(Contract):
+    metric: str
+    value: int = Field(ge=0)
+    qualifier: str
+    as_of: str | None
+    source: DataSource
+    notes: str | None = None
+
+
+class FestivalEdition(Contract):
+    name: str
+    year: int
+    location: str
+    observations: list[FestivalEditionObservation]
+
+
+class ResearchSignal(Contract):
+    """A cited qualitative demand signal (no numbers): popularity, momentum, fan community, demand."""
+    kind: str
+    claim: str
+    source: DataSource
+    status: DataStatus = DataStatus.ESTIMATED
+
+
+class DemandFactor(Contract):
+    kind: str
+    label: str
+    weight: FiniteFloat = Field(ge=0, le=1)
+    score: FiniteFloat | None = Field(default=None, ge=0, le=1)
+    status: DataStatus
+    confidence: FiniteFloat = Field(ge=0, le=1)
+    explanation: str
+    sources: list[DataSource] = Field(default_factory=list)
+
+
+class DemandPotential(Contract):
+    score: FiniteFloat | None = Field(ge=0, le=100)
+    status: DataStatus
+    coverage: FiniteFloat = Field(ge=0, le=1)
+    confidence: FiniteFloat = Field(ge=0, le=1)
+    factors: list[DemandFactor]
+    comparable_artists: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    forecast_use: str
+    method: str
+
+
+class ArtistMarket(Contract):
+    country: str
+    monthly_listeners: ArtistEvidence | None = None
+    audience_share: ArtistEvidence | None = None
+    cities: list[ArtistEvidence] = Field(default_factory=list)
+    charts: list[ArtistEvidence] = Field(default_factory=list)
+    trends: list[ArtistEvidence] = Field(default_factory=list)
+    demographics: list[ArtistEvidence] = Field(default_factory=list)
+    concert_metrics: list[ArtistEvidence] = Field(default_factory=list)
+    partial_streaming: list[ArtistEvidence] = Field(default_factory=list)
+    appearances: list[EventAppearance] = Field(default_factory=list)
+    festival_editions: list[FestivalEdition] = Field(default_factory=list)
+    co_appearances: list[str] = Field(default_factory=list)
+    related_artists: list[str] = Field(default_factory=list)
+    relevance: MarketRelevance
+    demand_potential: DemandPotential | None = None
+
+
+class DataQualityWarning(Contract):
+    code: str
+    message: str
 
 
 class ArtistProfile(Contract):
@@ -109,6 +214,9 @@ class ArtistProfile(Contract):
     subgenres: list[str] = Field(default_factory=list)
     similar_artists: list[str] = Field(default_factory=list)
     appearances: list[EventAppearance] = Field(default_factory=list)
+    market: ArtistMarket | None = None
+    data_quality_warnings: list[DataQualityWarning] = Field(default_factory=list)
+    research_signals: list[ResearchSignal] = Field(default_factory=list)
 
 
 class HistoricalEvent(Contract):
@@ -122,13 +230,6 @@ class HistoricalEvent(Contract):
     lineup: list[str] = Field(default_factory=list)
     daily_attendance: dict[date, ArtistEvidence | DataObservation] = Field(default_factory=dict)
     sources: list[DataSource] = Field(default_factory=list)
-
-
-class AudienceSegment(Contract):
-    id: str
-    label: str
-    demographics: dict[str, DataObservation]
-    artist_affinity: dict[str, DataObservation]
 
 
 class StageConfiguration(Contract):
@@ -197,37 +298,3 @@ class StageUpdate(Contract):
     capacity: int = Field(strict=True, ge=0)
     map_x: FiniteFloat = Field(ge=0, le=1)
     map_y: FiniteFloat = Field(ge=0, le=1)
-
-
-class LineupScenario(Contract):
-    id: str
-    festival_id: str
-    name: str
-    artist_ids: list[str]
-
-
-class TicketForecast(Contract):
-    scenario_id: str
-    forecast_for: AwareDatetime
-    projected_tickets_sold: DataObservation
-
-
-class PerformanceSlot(Contract):
-    id: str
-    stage_id: str
-    artist_id: str
-    starts_at: AwareDatetime
-    ends_at: AwareDatetime
-
-    @model_validator(mode="after")
-    def check_window(self):
-        if self.ends_at <= self.starts_at:
-            raise ValueError("A performance must end after it starts")
-        return self
-
-
-class SimulationFrame(Contract):
-    scenario_id: str
-    timestamp: AwareDatetime
-    elapsed: DataObservation
-    stage_occupancy: dict[str, DataObservation]

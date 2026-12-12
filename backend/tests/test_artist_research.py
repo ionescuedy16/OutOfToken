@@ -4,6 +4,7 @@ import socket
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
@@ -15,14 +16,15 @@ from backend.providers.artists import LastFMProvider, LocalDatasetProvider, Manu
 from backend.providers.http import ProviderError, ProviderHttp, RequestBudget
 from backend.providers.soundcharts import SoundchartsProvider
 from backend.models.forecast import FestivalMarket, ForecastSettings
-from backend.services.forecast_evidence import artist_reach, distributions
+from backend.services.forecast_evidence import artist_reach, distributions, observations
 from datetime import date
 from backend.providers.local_model import LocalModelClient
 from backend.providers.search import (
     DDGSSearchProvider, SearchHit, SearxngSearchProvider, build_search_provider, research_queries,
 )
 from backend.providers.web_research import (
-    Extraction, PageExtraction, WebResearchProvider, matches_number, supported_period,
+    ExtractedAppearance, ExtractedLabels, ExtractedObservation, Extraction, PageExtraction, WebResearchProvider,
+    matches_number, supported_period,
 )
 from backend.providers.website import PublicWebsiteProvider, SitePolicy, WebsitePage, public_address, robots_policy
 from backend.services.artist_research import ArtistResearchService, IdentitySelectionRequired, ResearchBusy, ROOT
@@ -78,7 +80,11 @@ class ResearchTests(TestCase):
     def test_metadata_uses_selected_mbid_and_lastfm_preserves_source_fields(self):
         def handler(request):
             if request.url.host == "musicbrainz.org":
-                return httpx.Response(200, json={"name": "Same Name", "id": MBID, "country": "GB"})
+                self.assertEqual(request.url.params["inc"], "url-rels")
+                return httpx.Response(200, json={"name": "Same Name", "id": MBID, "country": "GB", "relations": [
+                    {"type": "official homepage", "url": {"resource": "https://same.example/"}},
+                    {"type": "wikidata", "url": {"resource": "https://www.wikidata.org/wiki/Q123"}},
+                ]})
             self.assertEqual(request.url.params["mbid"], MBID)
             return httpx.Response(200, json={"artist": {
                 "mbid": MBID, "url": "https://www.last.fm/music/Same+Name",
@@ -91,6 +97,7 @@ class ResearchTests(TestCase):
         profile = service.research(request).profile
         self.assertEqual(profile.country, "GB")
         self.assertEqual(profile.target_country, "RO")
+        self.assertEqual(profile.identifiers["wikidata"], "Q123")
         item = profile.metrics["lastfm_listeners"]
         self.assertIsInstance(item, ArtistEvidence)
         self.assertEqual(item.value, 12345)
@@ -315,6 +322,104 @@ class WebsiteTests(TestCase):
         self.assertIsNone(artist.metrics["venue_capacity"].value)
         self.assertEqual(artist.metrics["venue_capacity"].status, DataStatus.UNAVAILABLE)
 
+    def test_organizer_urls_and_wikidata_links_come_before_search(self):
+        url = "https://example.org/artists/neon"
+        page = WebsitePage(url=url, text="Neon Tide played Untold 2025 in Cluj-Napoca.", retrieved_at=datetime.now(UTC), digest="z")
+        wiki = "https://example.org/artists/wiki-neon"
+        def wikidata(request):
+            self.assertEqual(request.url.host, "www.wikidata.org")
+            self.assertEqual(request.url.params["ids"], "Q42")
+            return httpx.Response(200, json={"entities": {"Q42": {"sitelinks": {
+                "rowiki": {"title": "Neon", "url": wiki}, "enwiki": {"title": "Neon", "url": "https://elsewhere.test/x"},
+            }}}})
+        website = PublicWebsiteProvider(
+            ProviderHttp("CROWDOS-test", httpx.MockTransport(wikidata)), self.store, {"example.org": self.policy},
+        )
+        search = FakeSearch({})
+        provider = WebResearchProvider(search, website, self.lmstudio({"observations": [], "labels": [], "appearances": []}, []))
+        artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
+        artist.identifiers["wikidata"] = "Q42"
+        notes = []
+        with patch.object(website, "download", return_value=page) as download:
+            provider.enrich(artist, source_urls=[url, "https://unapproved.test/a"], notes=notes)
+        order = [call.args[0] for call in download.call_args_list]
+        self.assertEqual(order[:2], [url, wiki])
+        self.assertTrue(any("unapproved.test has no AI-processing approval" in note for note in notes))
+        # The unapproved Wikipedia sitelink is never requested.
+        self.assertNotIn("https://elsewhere.test/x", order)
+
+    def test_unsupported_scope_platform_date_venue_and_country_are_unavailable(self):
+        url = "https://example.org/artists/neon"
+        share = "Neon Tide are 42% of streaming listeners in Romania."
+        concert = "The Neon Tide concert had 4,500 people."
+        show = "Neon Tide played Untold in Cluj-Napoca."
+        page = WebsitePage(url=url, text=f"{share} {concert} {show} Spotify. 2024.", retrieved_at=datetime.now(UTC), digest="v")
+        base = {"url": url, "unit": "percent", "confidence_explanation": "c"}
+        extracted = Extraction(observations=[
+            ExtractedObservation(**base, metric="geographic_audience_share", value=42, platform="Spotify",
+                                 geographic_scope="Romanian streaming listeners", period="2026", excerpt=share),
+            ExtractedObservation(**{**base, "unit": "people"}, metric="concert_attendance", value=4500,
+                                 platform="Live Nation", geographic_scope="Arenele Romane, Bucharest", period="2024",
+                                 excerpt=concert),
+        ], labels=[], appearances=[ExtractedAppearance(
+            name="Untold", event_date="2024-08-03", venue="Central Park", country="US", url=url, excerpt=show,
+        )])
+        artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
+        self.assertTrue(WebResearchProvider.apply(artist, extracted, {url: page}))
+        web = {item.metric: item for key, item in artist.metrics.items() if key.startswith("web_")}
+        share_item, attendance = web["geographic_audience_share"], web["concert_attendance"]
+        # A stated country and population become the forecast scope format.
+        self.assertEqual(share_item.geographic_scope, "streaming_listeners:RO")
+        self.assertEqual(share_item.period, "Not stated in excerpt")
+        self.assertEqual(attendance.geographic_scope, "Not stated in excerpt")
+        self.assertEqual(attendance.source.platform, "example.org")
+        self.assertNotIn("unique_tickets_sold", web)
+        appearance = artist.appearances[-1]
+        self.assertEqual((appearance.event_date, appearance.venue, appearance.country), (None, None, ""))
+        # Occupations are not genres (live Qwen output returned "American rapper").
+        occupation = "Neon Tide is an American rapper whose genre is hip hop."
+        page = page.model_copy(update={"text": page.text + " " + occupation})
+        WebResearchProvider.apply(artist, Extraction(observations=[], appearances=[], labels=[ExtractedLabels(
+            url=url, excerpt=occupation, genres=["American rapper", "hip hop"], subgenres=[], similar_artists=[],
+        )]), {url: page})
+        self.assertIn("hip hop", artist.genres)
+        self.assertNotIn("American rapper", artist.genres)
+        # A bare genre word with no artist or genre context is not label evidence.
+        genres = list(artist.genres)
+        WebResearchProvider.apply(artist, Extraction(observations=[], appearances=[], labels=[ExtractedLabels(
+            url=url, excerpt="Spotify", genres=["Spotify"], subgenres=[], similar_artists=[],
+        )]), {url: page})
+        self.assertEqual(artist.genres, genres)
+        # Live Qwen output once labeled record and album sales as plays and a chart as an event.
+        sales = "Neon Tide sold 496,000 equivalent album units on the Billboard 200."
+        page = page.model_copy(update={"text": page.text + " " + sales})
+        before = len(artist.metrics), len(artist.appearances)
+        WebResearchProvider.apply(artist, Extraction(observations=[ExtractedObservation(
+            metric="platform_playcount", value=496000, unit="plays", platform="Billboard", geographic_scope="US",
+            period="2023", url=url, excerpt=sales, confidence_explanation="c",
+        )], labels=[], appearances=[ExtractedAppearance(
+            name="Billboard 200", event_date=None, venue=None, country="US", url=url, excerpt=sales,
+        )]), {url: page})
+        self.assertEqual((len(artist.metrics), len(artist.appearances)), before)
+
+    def test_web_attendance_is_never_used_as_ticket_sales_in_forecast(self):
+        from backend.services.forecast_evidence import historical_signal
+        url = "https://example.org/artists/neon"
+        text = "Neon Tide drew 9,000 people in Romania."
+        page = WebsitePage(url=url, text=text, retrieved_at=datetime.now(UTC), digest="w")
+        artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
+        market = FestivalMarket(country="RO", location="Bucharest", forecast_date=date(2027, 2, 1),
+                                starts_on=date(2027, 7, 1), ends_on=date(2027, 7, 3), population=500000)
+        before = artist_reach(artist, market, ForecastSettings(), distributions(artist, "geographic_audience_share", market.forecast_date))
+        WebResearchProvider.apply(artist, Extraction(observations=[ExtractedObservation(
+            metric="concert_attendance", value=9000, unit="people", platform="example.org",
+            geographic_scope="Romania", period="not stated", url=url, excerpt=text, confidence_explanation="c",
+        )], labels=[], appearances=[]), {url: page})
+        self.assertEqual([item.metric for key, item in artist.metrics.items() if key.startswith("web_")], ["concert_attendance"])
+        after = artist_reach(artist, market, ForecastSettings(), distributions(artist, "geographic_audience_share", market.forecast_date))
+        self.assertEqual(before, after)
+        self.assertIsNone(historical_signal([], market, 10000).weighted_sell_through)
+
     def test_romanian_and_english_number_notation(self):
         self.assertTrue(matches_number(1350000, "1.350.000 de ascultători lunari"))
         self.assertTrue(matches_number(1350000, "1,350,000 monthly listeners"))
@@ -323,6 +428,20 @@ class WebsiteTests(TestCase):
         self.assertTrue(matches_number(12000, "12 000 de spectatori"))
         self.assertFalse(matches_number(1350000, "1,35 milioane de ascultători"))
         self.assertFalse(matches_number(42, "420 people in 2042"))
+        # Infobox genres count only on the artist's own article and after a genre keyword.
+        from backend.providers.web_research import about_artist, date_stated, genre_stated
+        article = WebsitePage(url="https://ro.wikipedia.org/wiki/Subcarpa%C8%9Bi_(forma%C8%9Bie)",
+                              text="| Gen muzical | hip-hop electro rap | Data formării |", retrieved_at=datetime.now(UTC), digest="g")
+        artist = SimpleNamespace(name="Subcarpati")
+        self.assertTrue(about_artist(article, artist))
+        self.assertFalse(about_artist(article.model_copy(update={"url": "https://ro.wikipedia.org/wiki/Untold"}), artist))
+        self.assertTrue(genre_stated("hip-hop electro rap", article))
+        self.assertFalse(genre_stated("Data formării", article.model_copy(update={"text": "Data formării"})))
+        # Event dates need day, month and year in the excerpt (live Qwen output invented a day once).
+        self.assertFalse(date_stated(date(2021, 7, 30), "festivalului de muzică Astroworld din 2021"))
+        self.assertTrue(date_stated(date(2024, 8, 3), "Pe 3 august 2024, Subcarpați a cântat"))
+        self.assertTrue(date_stated(date(2021, 11, 5), "on November 5, 2021, at NRG Park"))
+        self.assertTrue(date_stated(date(2024, 8, 3), "03.08.2024 Untold"))
         # A period the excerpt does not state is not carried over from elsewhere on the page.
         self.assertEqual(supported_period("2024-08-03", "Concertul a avut 4.500 de spectatori."), "Not stated in excerpt")
         self.assertEqual(supported_period("2024", "În 2024 concertul a avut 4.500 de spectatori."), "2024")
@@ -410,10 +529,34 @@ class DDGSProviderTests(TestCase):
         with self.assertRaisesRegex(ProviderError, "unavailable"):
             provider.search("Neon Tide", language="en")
 
+    def test_bot_challenge_cooldown_survives_restart_and_wikipedia_is_default(self):
+        from ddgs.exceptions import DDGSException
+        fake = FakeDDGS({"duckduckgo": DDGSException("No results found."), "wikipedia": []})
+        provider = DDGSSearchProvider(self.store, ("duckduckgo",), interval=0, client=fake)
+        provider.search("a", language="en")
+        with self.assertRaisesRegex(ProviderError, "unavailable"):
+            provider.search("b", language="en")
+        restarted = DDGSSearchProvider(self.store, ("duckduckgo",), interval=0, client=fake)
+        calls = len(fake.calls)
+        with self.assertRaises(ProviderError):
+            restarted.search("c", language="en")
+        self.assertEqual(len(fake.calls), calls)
+        with patch.dict("os.environ", {"CROWDOS_SEARCH_PROVIDER": "ddgs"}, clear=False):
+            os.environ.pop("CROWDOS_DDGS_BACKENDS", None)
+            default = build_search_provider(None, self.store)
+        self.assertEqual(default.backends, ("wikipedia",))
+        self.assertTrue(default.entity_only)
+        artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
+        planned = research_queries(artist, ("ro", "en"), ("example.org",), 6, entity_only=True)
+        self.assertEqual([query for query, _ in planned][:2], ["Neon Tide musician", "Neon Tide formație"])
+        self.assertFalse(any("site:" in query or '"' in query for query, _ in planned))
+
     def test_bilingual_query_plan(self):
         artist = LocalDatasetProvider(ROOT / "data" / "artist_demo.json").profile("demo:neon-tide", "RO")
         queries = research_queries(artist, ("ro", "en"), ("example.org",), limit=6)
-        self.assertEqual(queries[0], ('"Neon Tide" site:example.org', "ro"))
+        self.assertIn("România ascultători Spotify", queries[0][0])
+        self.assertIn("Romania festival", queries[1][0])
+        self.assertTrue(any("site:example.org" in query for query, _ in queries))
         self.assertEqual({language for _, language in queries}, {"ro", "en"})
         self.assertTrue(any("România" in query for query, _ in queries))
         self.assertEqual(len(queries), 6)
@@ -446,7 +589,7 @@ class LiveDDGSTests(TestCase):
     def test_live_romanian_and_english_search(self):
         with TemporaryDirectory() as folder:
             store = ResearchStore(Path(folder) / "research.sqlite3")
-            backends = tuple(os.getenv("CROWDOS_DDGS_BACKENDS", "duckduckgo,wikipedia").split(","))
+            backends = tuple(os.getenv("CROWDOS_DDGS_BACKENDS", "wikipedia").split(","))
             provider = DDGSSearchProvider(store, backends)
             for query, language in (("Subcarpați", "ro"), ("Travis Scott", "en")):
                 with self.subTest(language=language):
@@ -547,10 +690,10 @@ class SoundchartsTests(TestCase):
         self.assertEqual(listeners.geographic_scope, "streaming_listeners:WORLD")
         self.assertEqual(listeners.metric, "platform_listeners")
         self.assertIsNotNone(listeners.source.url)
-        local = profile.metrics["soundcharts_local_RO"]
-        self.assertEqual((local.metric, local.value, local.status), ("local_listener_reach", 1350000, DataStatus.VERIFIED))
+        local = profile.metrics["soundcharts_covered_RO"]
+        self.assertEqual((local.metric, local.value, local.status), ("covered_city_listener_reach", 1350000, DataStatus.VERIFIED))
         self.assertEqual(local.geographic_scope, "streaming_listeners:RO")
-        share = profile.metrics["soundcharts_geo_RO"]
+        share = profile.metrics["soundcharts_covered_share_RO"]
         self.assertEqual((share.value, share.status), (3.0, DataStatus.ESTIMATED))
         self.assertEqual(share.geographic_scope, "streaming_listeners:RO")
         self.assertEqual(profile.metrics["soundcharts_city_RO_Bucharest"].geographic_scope,
@@ -562,7 +705,9 @@ class SoundchartsTests(TestCase):
                                 starts_on=date(2026, 7, 1), ends_on=date(2026, 7, 3), population=500000)
         reach = artist_reach(profile, market, ForecastSettings(),
                              distributions(profile, "geographic_audience_share", market.forecast_date))
-        self.assertEqual((reach.estimated_local_listeners, reach.source_status), (1350000, DataStatus.VERIFIED))
+        # No national count is inferred from covered cities; adaptive reach only adjusts the prior.
+        self.assertIsNone(reach.estimated_local_listeners)
+        self.assertNotEqual(reach.evidence_level, "measured_local")
         # The token is exchanged once and reused across subsequent calls.
         self.assertEqual(sum(1 for call in self.calls if call.url.path == "/oauth/token"), 1)
 
@@ -649,8 +794,8 @@ class SoundchartsTests(TestCase):
         provider = self.provider(handler)
         with patch("backend.providers.http.time.sleep"):
             profile = provider.profile(f"sc:{SC_UUID}", "RO")
-        geo_keys = [key for key in profile.metrics if key.startswith(("soundcharts_geo_", "soundcharts_local_"))]
-        self.assertEqual(sorted(geo_keys), ["soundcharts_geo_RO", "soundcharts_local_RO"])
+        geo_keys = [key for key in profile.metrics if key.startswith("soundcharts_covered_")]
+        self.assertEqual(sorted(geo_keys), ["soundcharts_covered_RO", "soundcharts_covered_share_RO"])
         self.assertFalse([key for key in profile.metrics if key.startswith("soundcharts_city_")])
 
     def test_listener_total_falls_back_when_local_audience_is_not_in_plan(self):
@@ -659,7 +804,63 @@ class SoundchartsTests(TestCase):
         with patch("backend.providers.http.time.sleep"):
             profile = provider.profile(f"sc:{SC_UUID}", "RO")
         self.assertEqual(profile.metrics["soundcharts_platform_listeners"].value, 45000000)
-        self.assertNotIn("soundcharts_local_RO", profile.metrics)
+        self.assertNotIn("soundcharts_covered_RO", profile.metrics)
+
+    def test_ian_snapshot_conflict_preserves_counts_and_blocks_estimates(self):
+        uuid = "11e81bcd-6ed9-eb76-9c69-a0369fe50396"
+        snapshot = {
+            "date": "2026-01-10", "value": 284723,
+            "countryPlots": [{"countryCode": "RO", "value": 303227}, {"countryCode": "GR", "value": 13403}],
+            "cityPlots": [{"countryCode": "RO", "cityName": "Bucharest", "value": 140000}],
+        }
+        handler = soundcharts_handler(
+            metadata=lambda: httpx.Response(200, json={"object": {"uuid": uuid, "name": "Ian", "countryCode": "US"}}),
+            local=lambda: httpx.Response(200, json={"items": [snapshot]}),
+        )
+        service = self.service(handler)
+        with patch("backend.providers.http.time.sleep"):
+            result = service.research(ResearchRequest(artist_id=f"sc:{uuid}", country="RO"))
+        profile = service.cached(f"sc:{uuid}", "RO").profile
+        self.assertEqual(profile.country, "US")
+        self.assertEqual(profile, result.profile)
+        world = profile.metrics["soundcharts_platform_listeners"]
+        local = profile.metrics["soundcharts_covered_RO"]
+        self.assertEqual((world.value, local.value), (284723, 303227))
+        self.assertEqual(local.status, DataStatus.VERIFIED)
+        self.assertEqual(local.provider_measurement.reported_at, snapshot["date"])
+        self.assertEqual(local.provider_measurement.field, "items[].countryPlots[].value")
+        self.assertEqual(world.provider_measurement.check, "conflict")
+        self.assertEqual(local.provider_measurement.check, "conflict")
+        self.assertFalse(any(key.startswith("soundcharts_covered_share_") for key in profile.metrics))
+        self.assertEqual(profile.data_quality_warnings[0].code, "soundcharts_geography_exceeds_total")
+        self.assertIsNone(profile.market.monthly_listeners)
+        self.assertIsNone(profile.market.audience_share)
+        self.assertFalse(any(signal.kind == "city_listeners" for signal in profile.market.relevance.signals))
+        market = FestivalMarket(country="RO", location="Bucharest", forecast_date=date(2026, 2, 1),
+                                starts_on=date(2026, 7, 1), ends_on=date(2026, 7, 3), population=500000)
+        self.assertEqual(list(observations(profile, "platform_listeners", "listeners", market.forecast_date)), [])
+        self.assertIsNone(artist_reach(profile, market, ForecastSettings(), {}).estimated_local_listeners)
+
+    def test_older_geography_is_paired_only_with_its_own_world_count(self):
+        handler = soundcharts_handler(local=lambda: httpx.Response(200, json={"items": [
+            {"date": "2026-01-11", "value": 284723},
+            {"date": "2026-01-10", "value": 350000, "countryPlots": [
+                {"countryCode": "RO", "value": 303227},
+                {"countryCode": "GR", "value": 13403, "date": "2026-01-09"},
+                {"countryCode": "MD", "value": 500000, "metric": "streams"},
+            ]},
+        ]}))
+        with patch("backend.providers.http.time.sleep"):
+            profile = self.provider(handler).profile(f"sc:{SC_UUID}", "RO")
+        self.assertEqual(profile.metrics["soundcharts_platform_listeners"].value, 284723)
+        self.assertEqual(profile.metrics["soundcharts_geographic_worldwide"].value, 350000)
+        self.assertEqual(profile.metrics["soundcharts_covered_share_RO"].value, round(100 * 303227 / 350000, 4))
+        self.assertNotIn("soundcharts_covered_share_GR", profile.metrics)
+        self.assertEqual(profile.metrics["soundcharts_covered_GR"].provider_measurement.check, "incompatible")
+        self.assertEqual(profile.metrics["soundcharts_covered_MD"].provider_measurement.check, "incompatible")
+        self.assertEqual({warning.code for warning in profile.data_quality_warnings}, {
+            "soundcharts_separate_snapshots", "soundcharts_geography_window_unconfirmed",
+        })
 
     def test_provider_outage_does_not_block_research(self):
         handler = soundcharts_handler(related=lambda: httpx.Response(503))
@@ -692,8 +893,8 @@ class SoundchartsTests(TestCase):
         service = ArtistResearchService(self.store, None, self.demo, self.manual, soundcharts=None)
         result = service.search("Travis Scott")
         self.assertTrue(any("Offline" in notice for notice in result.notices))
-        self.assertTrue(all(candidate.status == DataStatus.DEMO for candidate in result.candidates)
-                        or not result.candidates)
+        self.assertTrue(result.candidates)
+        self.assertTrue(all(candidate.id.startswith("history:") for candidate in result.candidates))
 
     def test_linked_identity_is_enriched_from_soundcharts(self):
         # A MusicBrainz identity that carries a Soundcharts UUID picks up audience data.
@@ -710,4 +911,4 @@ class SoundchartsTests(TestCase):
             artist.identifiers["soundcharts"] = SC_UUID
             enriched, notices = service._enrich(artist, False)
         self.assertEqual(enriched.metrics["soundcharts_platform_listeners"].value, 45000000)
-        self.assertEqual(enriched.metrics["soundcharts_geo_RO"].geographic_scope, "streaming_listeners:RO")
+        self.assertEqual(enriched.metrics["soundcharts_covered_share_RO"].geographic_scope, "streaming_listeners:RO")

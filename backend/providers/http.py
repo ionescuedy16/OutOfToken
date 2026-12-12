@@ -65,6 +65,11 @@ class ProviderHttp:
                     except (ValueError, TypeError, OverflowError):
                         delay = 60
                     delay = max(delay, interval)
+                    if delay <= 5 and attempt + 1 < attempts:
+                        # A short explicit wait (MusicBrainz sends 1 s when busy): honor it, then retry.
+                        with self.locks[key]:
+                            self.next_request[key] = time.monotonic() + delay
+                        continue
                     with self.locks[key]:
                         self.cooldowns[key] = time.monotonic() + delay
                     raise ProviderError("Provider requested a cooldown") from None

@@ -60,6 +60,10 @@ def main():
         print(f"FAIL after {time.monotonic() - started:.1f}s: {error}")
         print("Hint: turn off 'Enable Thinking' for the model in LM Studio, or raise CROWDOS_LMSTUDIO_MAX_TOKENS.")
         return 1
+    usage = model.last_usage or {}
+    reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)
+    print(f"Tokens: prompt {usage.get('prompt_tokens')} · completion {usage.get('completion_tokens')} · "
+          f"reasoning {reasoning} ({'thinking disabled' if not reasoning else 'THINKING IS ON'})")
     print(f"Model output in {time.monotonic() - started:.1f}s:")
     print(result.model_dump_json(indent=2))
 
@@ -74,6 +78,9 @@ def main():
     print(f"    genres: {', '.join(profile.genres) or 'none'}")
     for appearance in profile.appearances:
         print(f"    appearance: {appearance.name} · {appearance.event_date} · {appearance.country}")
+    if reasoning:
+        print("FAIL: the model is still thinking. Turn off 'Enable Thinking' for qwen3.5-4b in LM Studio.")
+        return 1
     if any(item.metric == "platform_listeners" for item in profile.metrics.values()):
         print("FAIL: a listener count the page does not state was stored.")
         return 1

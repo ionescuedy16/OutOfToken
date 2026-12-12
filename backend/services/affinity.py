@@ -5,6 +5,7 @@ from backend.models.contracts import DataStatus
 from backend.models.forecast import AffinityCell, AffinityNetwork, ArtistEdge, ArtistSummary, FeatureScore
 from backend.providers.artists import normalize
 from backend.services.forecast_evidence import comparison_distribution, distributions
+from backend.services.market_history import artist_key
 
 WEIGHTS = {
     "genre": 0.30,
@@ -43,12 +44,24 @@ def summarize(artist):
     )
 
 
-def build_affinity(artists, events, preferences, as_of):
+def build_affinity(artists, events, preferences, as_of, country=None):
     geo = {artist.id: distributions(artist, "geographic_audience_share", as_of) for artist in artists}
     age = {artist.id: distributions(artist, "age_demographic_share", as_of) for artist in artists}
     history = defaultdict(set)
+    identities = Counter(artist_key(artist.name) for artist in artists)
+    for artist in artists:
+        if not artist.market or artist.market.country != country or identities[artist_key(artist.name)] != 1:
+            continue
+        for appearance in artist.market.appearances:
+            if (
+                appearance.kind == "festival" and appearance.edition_year and appearance.edition_year < as_of.year
+                and appearance.performance_status not in {"disputed", "cancelled"}
+            ):
+                history[artist.id].add((appearance.name, appearance.edition_year))
     for event in events:
-        if event.starts_at.date() < as_of and not event.id.startswith("demo-"):
+        if event.starts_at.date() < as_of and not event.id.startswith("demo-") and (
+            country is None or country == event.country
+        ):
             for artist_id in event.artist_ids:
                 history[artist_id].add(event.id)
     preference_vectors = defaultdict(dict)

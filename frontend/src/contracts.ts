@@ -21,6 +21,13 @@ export interface ArtistEvidence extends DataObservation {
   period: string | null;
   evidence_excerpt: string | null;
   confidence_explanation: string;
+  provider_measurement?: {
+    endpoint: string;
+    field: string;
+    reported_at: string;
+    check: "provider_reported" | "consistent" | "incompatible" | "conflict";
+  } | null;
+  validation_status?: string | null;
 }
 
 export interface EventAppearance {
@@ -31,6 +38,9 @@ export interface EventAppearance {
   source: DataSource;
   status: DataStatus;
   evidence_excerpt: string | null;
+  kind?: string | null;
+  edition_year?: number | null;
+  performance_status?: string | null;
 }
 
 export interface ArtistCandidate {
@@ -49,10 +59,55 @@ export interface ArtistSearch {
   notices: string[];
 }
 
+export type ResearchMode = "quick" | "ai" | "hybrid" | "local";
+
+export interface ProviderStatus {
+  stage: string;
+  provider: string;
+  status: "ok" | "cached" | "skipped" | "partial" | "failed" | "budget_blocked" | "not_configured";
+  detail: string;
+  duration_ms: number;
+}
+
+export interface ResearchUsage {
+  model: string;
+  requests: number;
+  web_searches: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: number;
+  budget_usd: number;
+  spent_usd: number;
+  cached: boolean;
+}
+
+export interface IdentityAssessment {
+  status: "confirmed" | "corroborated" | "uncertain";
+  evidence: string[];
+  conflicts: string[];
+}
+
 export interface ResearchResult {
   profile: ArtistProfile;
   cached: boolean;
   notices: string[];
+  mode?: ResearchMode;
+  researched_at?: string | null;
+  duration_ms?: number;
+  providers?: ProviderStatus[];
+  usage?: ResearchUsage | null;
+  identity?: IdentityAssessment | null;
+}
+
+export interface ResearchUsageSummary {
+  configured: boolean;
+  model: string | null;
+  requests: number;
+  spent_usd: number;
+  budget_usd: number;
+  default_mode: ResearchMode;
+  max_web_searches?: number;
 }
 
 export interface ArtistProfile {
@@ -72,6 +127,50 @@ export interface ArtistProfile {
   subgenres: string[];
   similar_artists: string[];
   appearances: EventAppearance[];
+  research_signals?: { kind: string; claim: string; source: DataSource; status: DataStatus }[];
+  market?: ArtistMarket | null;
+  data_quality_warnings?: { code: string; message: string }[];
+}
+
+export interface ArtistMarket {
+  country: string;
+  monthly_listeners: ArtistEvidence | null;
+  audience_share: ArtistEvidence | null;
+  cities: ArtistEvidence[];
+  charts: ArtistEvidence[];
+  trends: ArtistEvidence[];
+  demographics: ArtistEvidence[];
+  concert_metrics: ArtistEvidence[];
+  partial_streaming: ArtistEvidence[];
+  appearances: EventAppearance[];
+  festival_editions: {
+    name: string;
+    year: number;
+    location: string;
+    observations: { metric: string; value: number; qualifier: string; as_of: string | null; source: DataSource; notes: string | null }[];
+  }[];
+  co_appearances: string[];
+  related_artists: string[];
+  demand_potential?: {
+    score: number | null;
+    status: DataStatus;
+    coverage: number;
+    confidence: number;
+    factors: { kind: string; label: string; weight: number; score: number | null; status: DataStatus;
+      confidence: number; explanation: string; sources: DataSource[] }[];
+    comparable_artists: string[];
+    limitations: string[];
+    forecast_use: string;
+    method: string;
+  } | null;
+  relevance: {
+    score: number | null;
+    status: DataStatus;
+    completeness: number;
+    confidence: number;
+    method: string;
+    signals: { kind: string; score: number; weight: number; explanation: string; sources: DataSource[] }[];
+  };
 }
 
 export interface HistoricalEvent {
@@ -85,13 +184,6 @@ export interface HistoricalEvent {
   lineup: string[];
   daily_attendance: Record<string, DataObservation | ArtistEvidence>;
   sources: DataSource[];
-}
-
-export interface AudienceSegment {
-  id: string;
-  label: string;
-  demographics: Record<string, DataObservation>;
-  artist_affinity: Record<string, DataObservation>;
 }
 
 export interface StageConfiguration {
@@ -117,32 +209,4 @@ export interface StageUpdate {
   capacity: number;
   map_x: number;
   map_y: number;
-}
-
-export interface LineupScenario {
-  id: string;
-  festival_id: string;
-  name: string;
-  artist_ids: string[];
-}
-
-export interface TicketForecast {
-  scenario_id: string;
-  forecast_for: string;
-  projected_tickets_sold: DataObservation;
-}
-
-export interface PerformanceSlot {
-  id: string;
-  stage_id: string;
-  artist_id: string;
-  starts_at: string;
-  ends_at: string;
-}
-
-export interface SimulationFrame {
-  scenario_id: string;
-  timestamp: string;
-  elapsed: DataObservation;
-  stage_occupancy: Record<string, DataObservation>;
 }

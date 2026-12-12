@@ -35,6 +35,11 @@ class ForecastSettings(Contract):
     baseline_conversion: Probability = 0.20
     artist_conversion: Probability = 0.24
     missing_reach_strength: Probability = 0.35
+    # adaptive: adjust the base prior with artist-specific evidence when national reach is not measured.
+    # fixed: use the base prior unchanged (previous behavior).
+    reach_model: Literal["adaptive", "fixed"] = "adaptive"
+    adaptive_strength: FiniteFloat = Field(default=1.0, ge=0, le=2)
+    reference_listeners: int = Field(default=5_000_000, ge=10_000, le=500_000_000)
     overlap_strength: Probability = 0.85
     show_up_rate: Probability = 0.85
     scenario_spread: Probability = 0.25
@@ -114,6 +119,17 @@ class AffinityNetwork(Contract):
     overlap_groups: list[list[ArtistId]]
 
 
+class ReachAdjustment(Contract):
+    factor: str
+    weight: FiniteFloat = Field(ge=0, le=1)
+    contribution: FiniteFloat | None
+    reliability: Probability
+    logit_shift: FiniteFloat
+    status: DataStatus
+    explanation: str
+    sources: list[DataSource] = Field(default_factory=list)
+
+
 class ArtistReach(Contract):
     artist_id: ArtistId
     estimated_local_listeners: Count | None
@@ -121,6 +137,10 @@ class ArtistReach(Contract):
     source_status: DataStatus
     sources: list[DataSource] = Field(default_factory=list)
     explanation: str
+    base_reach_strength: Probability | None = None
+    evidence_level: Literal["measured_local", "partial_local", "globally_informed", "proxy", "prior"] = "prior"
+    forecast_coverage: Probability = 0.0
+    adjustments: list[ReachAdjustment] = Field(default_factory=list)
 
 
 class SegmentForecast(Contract):
@@ -212,6 +232,7 @@ class LineupDelta(Contract):
     lineup_demand_delta: FiniteFloat
     overlap_reduction_delta: FiniteFloat
     total_sales_delta: FiniteFloat
+    unconstrained_demand_delta: FiniteFloat = 0.0
     unmet_demand_delta: FiniteFloat
     attendance_delta: FiniteFloat
     largest_segment_deltas: list[SegmentDelta]
@@ -257,3 +278,51 @@ class ForecastDefaults(Contract):
     settings: ForecastSettings
     artists: list[ArtistSummary]
     lineups: list[LineupInput]
+
+
+class ArtistImpactRequest(Contract):
+    market: FestivalMarket
+    settings: ForecastSettings = Field(default_factory=ForecastSettings)
+    lineup_artist_ids: list[ArtistId] = Field(default_factory=list, max_length=16)
+    artist_id: ArtistId
+
+
+class ImpactScenario(Contract):
+    name: Literal["conservative", "expected", "optimistic"]
+    additional_ticket_demand: FiniteFloat
+    additional_tickets_sold: FiniteFloat
+    additional_unique_attendees: FiniteFloat
+    total_tickets_sold: FiniteFloat
+    remaining_inventory: FiniteFloat
+    unmet_demand: FiniteFloat
+
+
+class ArtistImpact(Contract):
+    artist_id: ArtistId
+    already_in_lineup: bool
+    reference_lineup: list[ArtistId]
+    compared_lineup: list[ArtistId]
+    location: str
+    country: str
+    market_population: int
+    already_sold: int
+    maximum_inventory: int
+    remaining_inventory_before: FiniteFloat
+    potential_interested_audience: FiniteFloat
+    incremental_interested_audience: FiniteFloat
+    estimated_audience_overlap: FiniteFloat
+    overlap_share: Probability
+    estimated_conversion_rate: Probability | None
+    scenarios: list[ImpactScenario]
+    reach_source: DataStatus
+    reach_explanation: str
+    artist_reach: ArtistReach | None = None
+    reach_model: Literal["adaptive", "fixed"] = "adaptive"
+    open_market: FiniteFloat = 0.0
+    prior_driven: bool
+    scenario_spread_used: Probability
+    evidence_coverage: Probability | None
+    reliability: Literal["evidence_anchored", "prior_driven", "insufficient"]
+    status: Literal["experimental_uncalibrated"] = "experimental_uncalibrated"
+    assumptions: list[str]
+    limitations: list[str]

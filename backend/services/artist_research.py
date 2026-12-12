@@ -1,12 +1,20 @@
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 
 from pydantic import ValidationError
 
-from backend.models.contracts import ArtistProfile, DataSource, DataStatus
-from backend.models.research import ArtistSearch, METRIC_UNITS, ResearchRequest, ResearchResult
+import time
+
+from backend.models.contracts import ArtistEvidence, ArtistProfile, DataSource, DataStatus, HistoricalEvent
+from backend.models.research import (
+    ArtistSearch, METRIC_UNITS, ProviderStatus, ResearchRequest, ResearchResult, ResearchUsage,
+)
+from backend.providers.openai_research import build_openai_research, identity_evidence
+from backend.services.identity import IdentityStore, assess_identity, spotify_artist_id
+from backend.services.research_budget import BudgetExceeded
 from backend.providers.artists import (
     LastFMProvider, LocalDatasetProvider, ManualInputProvider, MusicBrainzProvider,
     TicketmasterProvider, normalize, observation,
@@ -17,10 +25,48 @@ from backend.providers.search import LANGUAGE_REGIONS, build_search_provider
 from backend.providers.soundcharts import SoundchartsProvider
 from backend.providers.web_research import WebResearchProvider
 from backend.providers.website import PlaywrightRenderer, PublicWebsiteProvider, SitePolicy
+from backend.services.artist_market import build_market, imported_market_metrics
+from backend.services.market_history import MarketHistory
 from backend.services.research_store import ResearchStore
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE_TTL = 3600
+MODES = ("quick", "ai", "hybrid", "local")
+STAGES = {
+    "identify": "Identifying artist", "provider": "Retrieving Soundcharts data",
+    "history": "Checking historical records", "research": "Researching Romanian audience",
+    "validate": "Validating evidence", "build": "Building artist profile",
+}
+VALIDATION_FROM_CHECK = {
+    "consistent": "provider_consistent", "conflict": "provider_conflict",
+    "incompatible": "provider_unpaired", "provider_reported": "provider_unpaired",
+}
+
+
+def research_gaps(artist, archive_rows):
+    """Local-market questions the structured providers left open, Romania-first."""
+    country = artist.target_country or "RO"
+    usable = [item for item in artist.metrics.values() if isinstance(item, ArtistEvidence) and item.value is not None
+              and (item.provider_measurement is None or item.provider_measurement.check == "consistent")]
+
+    def has(metric, scope_prefix):
+        return any(item.metric == metric and item.geographic_scope.startswith(scope_prefix) for item in usable)
+
+    gaps = []
+    if not (has("local_listener_reach", f"streaming_listeners:{country}")
+            or has("geographic_audience_share", f"streaming_listeners:{country}")):
+        gaps.append(f"nationwide streaming audience in {country}")
+    if not has("city_listener_reach", f"streaming_listeners:{country}:"):
+        gaps.append(f"city-level audience in {country}")
+    if not has("chart_position", f"market:{country}"):
+        gaps.append(f"{country} streaming chart positions")
+    if not [item for item in artist.appearances if item.country == country] and not archive_rows:
+        gaps.append(f"concerts and festival appearances in {country}")
+    if not any(item.metric in {"concert_attendance", "unique_tickets_sold", "venue_capacity"} for item in usable):
+        gaps.append(f"reported attendance, tickets sold and venue capacity for this artist's own {country} shows")
+    if not artist.genres:
+        gaps.append("genres and related local artists")
+    return gaps
 
 
 class IdentitySelectionRequired(Exception):
@@ -33,7 +79,11 @@ class ResearchBusy(Exception):
 
 
 class ArtistResearchService:
-    def __init__(self, store, musicbrainz, demo, manual, enrichers=(), web=None, soundcharts=None):
+    def __init__(self, store, musicbrainz, demo, manual, enrichers=(), web=None, soundcharts=None,
+                 history=None, market_csv=None, openai=None, default_mode="hybrid"):
+        self.openai = openai
+        self.default_mode = default_mode if default_mode in MODES else "hybrid"
+        self.identities = IdentityStore(store)
         self.store = store
         self.musicbrainz = musicbrainz
         self.demo = demo
@@ -41,21 +91,23 @@ class ArtistResearchService:
         self.enrichers = enrichers
         self.web = web
         self.soundcharts = soundcharts
+        self.history = history or MarketHistory(ROOT / "data")
+        self.market_csv = market_csv
         self.slots = BoundedSemaphore(4)
         self.locks = [Lock() for _ in range(32)]
 
-    def search(self, name):
+    def search(self, name, country="RO"):
         if not self.slots.acquire(timeout=0.1):
             raise ResearchBusy("All research slots are occupied")
         try:
-            return self._search(name)
+            return self._search(name, country)
         finally:
             self.slots.release()
 
-    def _search(self, name):
+    def _search(self, name, country="RO"):
         if self.musicbrainz is None and self.soundcharts is None:
             return ArtistSearch(
-                candidates=self.manual.search(name) + self.demo.search(name),
+                candidates=self.manual.search(name) + self.demo.search(name) + self.history.search(name),
                 notices=["Offline demo mode · local and organizer records only."],
             )
         key = normalize(name)
@@ -70,12 +122,29 @@ class ArtistResearchService:
             else:
                 result = ArtistSearch.model_validate(data)
         candidates = result.candidates + self.manual.search(name) + self.demo.search(name)
+        exact = [candidate for candidate in candidates
+                 if normalize(candidate.name) == key and candidate.status != DataStatus.DEMO]
+        # Offer the archive record whenever no live candidate is from the festival country. It is a
+        # separate identity; linking it to a live profile needs evidence (see services/identity.py).
+        if not any(candidate.country == country for candidate in exact):
+            candidates += self.history.search(name)
+        confirmed = (self.identities.get(name, country) or {}).get("artist_id")
         result.candidates = list({candidate.id: candidate for candidate in candidates}.values())
         result.candidates.sort(key=lambda candidate: (
-            normalize(candidate.name) != key, candidate.status == DataStatus.DEMO,
-            candidate.id.split(":")[0] != "sc",
+            candidate.id != confirmed, normalize(candidate.name) != key, candidate.status == DataStatus.DEMO,
+            candidate.country != country, candidate.id.split(":")[0] != "sc",
         ))
+        homonyms = [candidate for candidate in result.candidates
+                    if normalize(candidate.name) == key and candidate.status != DataStatus.DEMO]
+        if len(homonyms) > 1 and not confirmed:
+            result.notices = [*result.notices, f"{len(homonyms)} artists share this name. Select and confirm "
+                              "the identity before using its data; artists with the same name are never merged."]
         return result
+
+    def confirm_identity(self, name, country, artist_id):
+        """Persist an organizer-confirmed mapping and drop the cached profile so links are rebuilt."""
+        self.identities.confirm(name, country, artist_id)
+        self.store.put("artist_profile", self.profile_key(artist_id, country), {}, ttl=0)
 
     def _provider_search(self, name):
         """Query configured live providers in priority order, tolerating outages.
@@ -101,57 +170,233 @@ class ArtistResearchService:
 
     def cached(self, artist_id, country):
         data = self.store.get("artist_profile", self.profile_key(artist_id, country))
-        return ResearchResult.model_validate({**data, "cached": True}) if data else None
+        if not data:
+            return None
+        result = ResearchResult.model_validate({**data, "cached": True})
+        self.attach_market(result.profile)
+        return result
 
     @staticmethod
     def profile_key(artist_id, country):
-        return f"{artist_id}|{country}"
+        return f"market-v2|{artist_id}|{country}"
 
-    def research(self, request: ResearchRequest, *, refresh=False):
+    def research(self, request: ResearchRequest, *, refresh=False, progress=None):
         if not self.slots.acquire(timeout=0.1):
             raise ResearchBusy("All research slots are occupied")
         try:
-            return self._research(request, refresh)
+            return self._research(request, refresh, progress or (lambda event: None))
         finally:
             self.slots.release()
 
-    def _research(self, request, refresh):
-        artist_id = request.artist_id
-        if not artist_id:
-            if not request.name:
-                raise ValueError("Provide an artist name or artist ID")
-            search = self._search(request.name)
-            exact = [candidate for candidate in search.candidates if normalize(candidate.name) == normalize(request.name)]
-            if len(exact) != 1:
-                if search.candidates:
-                    raise IdentitySelectionRequired(exact or search.candidates)
-                if search.notices and self.musicbrainz is not None:
-                    raise ProviderError(search.notices[0])
-                raise KeyError("Unknown artist")
-            artist_id = exact[0].id
+    @staticmethod
+    def _reusable(cached_mode, mode):
+        return cached_mode == mode or mode == "quick" or mode == "hybrid" and cached_mode == "ai"
 
+    def _resolve(self, request, emit):
+        emit({"type": "stage", "stage": "identify", "label": STAGES["identify"]})
+        if request.artist_id:
+            return request.artist_id
+        if request.spotify_url:
+            spotify = spotify_artist_id(request.spotify_url)
+            if spotify is None:
+                raise ValueError("Enter a Spotify artist URL such as https://open.spotify.com/artist/<id>")
+            if self.soundcharts is None:
+                raise ProviderError("Spotify URL lookup needs Soundcharts credentials")
+            return self.soundcharts.by_spotify(spotify).id
+        if not request.name:
+            raise ValueError("Provide an artist name or artist ID")
+        mapping = self.identities.get(request.name, request.country)
+        if mapping:
+            return mapping["artist_id"]
+        search = self._search(request.name, request.country)
+        exact = [candidate for candidate in search.candidates if normalize(candidate.name) == normalize(request.name)]
+        if len(exact) != 1:
+            if search.candidates:
+                raise IdentitySelectionRequired(exact or search.candidates)
+            if search.notices and self.musicbrainz is not None:
+                raise ProviderError(search.notices[0])
+            raise KeyError("Unknown artist")
+        return exact[0].id
+
+    def _research(self, request, refresh, emit):
+        started = time.monotonic()
+        mode = request.mode or self.default_mode
+        artist_id = self._resolve(request, emit)
         key = self.profile_key(artist_id, request.country)
+        source_urls = [str(url) for url in request.source_urls]
         with self.locks[hash(("profile", key)) % len(self.locks)]:
-            if not refresh and (previous := self.cached(artist_id, request.country)):
+            # New organizer URLs always trigger a fresh run; page and extraction caches still apply.
+            if not refresh and not source_urls and (previous := self.cached(artist_id, request.country)) \
+                    and self._reusable(previous.mode, mode):
+                previous.providers = [ProviderStatus(
+                    stage="build", provider="SQLite cache", status="cached",
+                    detail=f"Profile from {previous.mode.upper()} research at "
+                           f"{previous.researched_at.isoformat(timespec='minutes') if previous.researched_at else 'an earlier run'}. "
+                           "No provider or AI requests were made.",
+                )]
                 return previous
+            stages, notices = [], []
+
+            def record(stage, provider, status, detail="", since=None):
+                stages.append(ProviderStatus(stage=stage, provider=provider, status=status, detail=detail[:400],
+                                             duration_ms=int((time.monotonic() - since) * 1000) if since else 0))
+
+            prefix = artist_id.split(":")[0]
             provider = {
                 "sc": self.soundcharts, "mb": self.musicbrainz, "demo": self.demo, "manual": self.manual,
-            }[artist_id.split(":")[0]]
+                "history": self.history,
+            }[prefix]
             if provider is None:
                 raise ProviderError("Live artist research is disabled in offline mode")
+            label = {"sc": "Soundcharts", "mb": "MusicBrainz", "demo": "Demo dataset", "manual": "Organizer record",
+                     "history": "Romanian festival archive"}[prefix]
+            emit({"type": "stage", "stage": "provider", "label": STAGES["provider"] if prefix == "sc"
+                  else f"Retrieving {label} data"})
+            since = time.monotonic()
             artist = provider.profile(artist_id, request.country)
-            notices = []
-            if artist.profile_status != DataStatus.DEMO:
-                artist, notices = self._enrich(artist, refresh)
+            if prefix == "sc" and not any(key.startswith("soundcharts_platform_listeners") for key in artist.metrics):
+                record("provider", label, "partial", "Identity retrieved; streaming audience endpoints returned no data "
+                       "(plan limits or a provider error). Missing values stay unavailable.", since)
+            else:
+                record("provider", label, "ok", "Identity and structured data retrieved", since)
+            if request.spotify_url and (spotify := spotify_artist_id(request.spotify_url)):
+                artist.identifiers.setdefault("spotify", spotify)
+            if self.soundcharts is None and prefix != "sc" and mode != "local" and artist.profile_status != DataStatus.DEMO:
+                record("provider", "Soundcharts", "not_configured", "Set CROWDOS_SOUNDCHARTS_APPROVED and credentials")
+            usage, identity = None, None
+            if artist.profile_status == DataStatus.DEMO:
+                if source_urls:
+                    notices.append("Source URLs are not used for demo artists.")
+            else:
+                artist, more = self._enrich_structured(artist)
+                notices += more
+                emit({"type": "stage", "stage": "history", "label": STAGES["history"]})
+                since = time.monotonic()
+                identity = assess_identity(artist, self.history, self.identities)
+                archive_rows = self.history.for_artist(artist, datetime.now(UTC).date())[0]
+                listed = self.history.search(artist.name)
+                if archive_rows:
+                    record("history", "Romanian festival archive", "ok",
+                           f"{len(archive_rows)} edition listing(s) linked ({artist.identifiers.get('crowdos_history_link')})", since)
+                elif listed and not artist.id.startswith("history:"):
+                    record("history", "Romanian festival archive", "partial",
+                           "The archive lists this name, but it is not linked without identity evidence", since)
+                    notices.append(f"The Romanian festival archive lists “{artist.name}”. It stays separate until the "
+                                   "identity is confirmed or corroborated (related artists or cited sources).")
+                else:
+                    record("history", "Romanian festival archive", "ok", "No archive listings for this name", since)
+                if mode in {"ai", "hybrid"}:
+                    artist, usage, identity = self._openai_research(
+                        artist, mode, refresh, listed, archive_rows, identity, record, notices, emit)
+                elif mode == "local":
+                    artist, more = self._local_research(artist, refresh, source_urls, record, emit)
+                    notices += more
+                if source_urls and mode != "local":
+                    notices.append("Source URLs are used by LOCAL mode only.")
+            emit({"type": "stage", "stage": "validate", "label": STAGES["validate"]})
+            self._label_validation(artist)
+            emit({"type": "stage", "stage": "build", "label": STAGES["build"]})
             self._fill_missing(artist)
-            result = ResearchResult(profile=artist, cached=False, notices=notices)
-            self.store.put(
-                "artist_profile", key, result.model_dump(mode="json"),
-                ttl=300 if any("unavailable" in notice for notice in notices) else PROFILE_TTL,
+            result = ResearchResult(
+                profile=artist, cached=False, notices=list(dict.fromkeys(notices)), mode=mode,
+                researched_at=datetime.now(UTC), duration_ms=int((time.monotonic() - started) * 1000),
+                providers=stages, usage=usage, identity=identity,
             )
+            degraded = any(item.status in {"failed", "budget_blocked"} for item in stages) or any(
+                "unavailable" in notice for notice in notices)
+            self.store.put("artist_profile", key, result.model_dump(mode="json"), ttl=300 if degraded else PROFILE_TTL)
+            self.attach_market(artist)
             return result
 
-    def _enrich(self, artist, refresh):
+    def _openai_research(self, artist, mode, refresh, listed, archive_rows, identity, record, notices, emit):
+        if self.openai is None:
+            record("research", "OpenAI web search", "not_configured", "Set OPENAI_API_KEY to enable cited web research")
+            notices.append("OpenAI research is not configured; showing Soundcharts and archive evidence only.")
+            return artist, None, identity
+        gaps = research_gaps(artist, archive_rows)
+        if identity.status == "uncertain":
+            gaps.append("identity confirmation")
+        if mode == "hybrid" and not gaps:
+            record("research", "OpenAI web search", "skipped", "Structured sources already cover the local market")
+            return artist, None, identity
+        emit({"type": "stage", "stage": "research", "label": STAGES["research"]
+              if artist.target_country == "RO" else f"Researching {artist.target_country} audience"})
+        context = {
+            "known_festival_archive_listings": [
+                f"An artist named {item.name} is listed in the Romanian festival archive "
+                "(may or may not be this artist)" for item in listed][:3] + [
+                f"{row.name} {row.edition_year} lineup lists this artist" for row in archive_rows][:8],
+            "known_data_quality_warnings": [warning.message[:200] for warning in artist.data_quality_warnings][:4],
+        }
+        since = time.monotonic()
+        try:
+            answer, urls, entry, cached = self.openai.research(artist, gaps, context, refresh=refresh)
+        except BudgetExceeded as error:
+            record("research", "OpenAI web search", "budget_blocked", str(error), since)
+            notices.append(f"OpenAI research skipped: {error}.")
+            return artist, None, identity
+        except ProviderError as error:
+            record("research", "OpenAI web search", "failed", str(error), since)
+            notices.append(f"OpenAI research is temporarily unavailable: {error}. Partial results are shown.")
+            return artist, None, identity
+        enriched = artist.model_copy(deep=True)
+        accepted, warnings = self.openai.apply(enriched, answer, urls)
+        enriched.data_quality_warnings += [item for item in warnings if item not in enriched.data_quality_warnings]
+        verdict, claims = identity_evidence(answer, urls)
+        identity = assess_identity(enriched, self.history, self.identities, ai_verdict=verdict, ai_claims=claims)
+        if verdict == "different":
+            notices.append("Cited sources describe a different artist with this name. AI findings were not merged.")
+            artist.data_quality_warnings += [item for item in enriched.data_quality_warnings
+                                             if item not in artist.data_quality_warnings]
+        else:
+            artist = enriched
+        kept = sum(1 for key in artist.metrics if key.startswith("openai_"))
+        rejected = len(answer.observations) - kept
+        totals = self.openai.ledger.totals()
+        usage = ResearchUsage(
+            model=entry.get("model", self.openai.model), requests=0 if cached else 1,
+            web_searches=entry.get("web_searches", 0), input_tokens=entry.get("input_tokens", 0),
+            cached_input_tokens=entry.get("cached_input_tokens", 0), output_tokens=entry.get("output_tokens", 0),
+            estimated_cost_usd=0 if cached else entry.get("cost_usd", 0), budget_usd=self.openai.ledger.budget_usd,
+            spent_usd=totals["spent_usd"], cached=cached,
+        )
+        record("research", "OpenAI web search", "cached" if cached else "ok" if accepted or not answer.observations else "partial",
+               f"{entry.get('web_searches', 0)} searches · {len(urls)} cited URLs · {kept} figures kept, "
+               f"{max(0, rejected)} rejected by validation · {len(answer.not_found)} not found", since)
+        if answer.not_found:
+            notices.append("Not found in cited sources: " + "; ".join(item[:80] for item in answer.not_found[:6]) + ".")
+        return artist, usage, identity
+
+    @staticmethod
+    def _label_validation(artist):
+        for key, item in artist.metrics.items():
+            if not isinstance(item, ArtistEvidence) or item.validation_status:
+                continue
+            if item.value is None:
+                item.validation_status = "unavailable"
+            elif item.provider_measurement is not None:
+                item.validation_status = VALIDATION_FROM_CHECK[item.provider_measurement.check]
+            elif key.startswith("web_"):
+                item.validation_status = "page_verbatim"
+            elif item.status == DataStatus.USER_PROVIDED:
+                item.validation_status = "organizer_dataset"
+            else:
+                item.validation_status = "provider_unpaired"
+
+    def attach_market(self, artist):
+        if artist.profile_status != DataStatus.DEMO:
+            artist.metrics.update(dict(imported_market_metrics(self.market_csv, artist)))
+        events = [HistoricalEvent.model_validate(item) for item in self.store.list("historical_event", limit=1000)]
+        artist.market = build_market(artist, self.history, events, datetime.now(UTC).date())
+
+    def _enrich(self, artist, refresh, source_urls=()):
+        """Structured enrichment plus the LOCAL pipeline (kept for existing callers and tests)."""
+        artist, notices = self._enrich_structured(artist)
+        artist, more = self._local_research(artist, refresh, source_urls, lambda *args, **kwargs: None,
+                                            lambda event: None)
+        return artist, notices + more
+
+    def _enrich_structured(self, artist):
         notices = []
         # A native Soundcharts identity already carries its own audience data.
         # Enrich a non-Soundcharts identity only when it links to a Soundcharts UUID.
@@ -167,18 +412,38 @@ class ArtistResearchService:
                 artist = provider.enrich(artist.model_copy(deep=True))
             except (ProviderError, ValidationError, AttributeError, KeyError, TypeError):
                 notices.append(f"{label} enrichment is unavailable for this identity.")
+        return artist, notices
+
+    def _local_research(self, artist, refresh, source_urls, record, emit):
+        notices = []
+        if not self.web:
+            record("research", "Local Qwen pipeline", "not_configured",
+                   "Set CROWDOS_SITE_POLICIES and start LM Studio for LOCAL mode")
+            if source_urls:
+                notices.append("Source URLs were not used: web research is off. Set CROWDOS_SITE_POLICIES.")
+            return artist, notices
+        emit({"type": "stage", "stage": "research", "label": "Researching with the local model"})
+        since = time.monotonic()
         if self.web:
-            enriched = artist.model_copy(deep=True)
+            enriched, notes = artist.model_copy(deep=True), []
+            history, _, _, _ = self.history.for_artist(artist, datetime.now(UTC).date())
+            enriched.appearances.extend(history)
             try:
-                if self.web.enrich(enriched, refresh=refresh):
+                if self.web.enrich(enriched, refresh=refresh, source_urls=source_urls, notes=notes):
+                    enriched.appearances = [item for item in enriched.appearances if item not in history]
                     artist = enriched
+                    record("research", "Local Qwen pipeline", "ok", "Evidence extracted from approved pages", since)
                 else:
                     notices.append("Web research found no supported observations on approved pages.")
+                    record("research", "Local Qwen pipeline", "partial", "No supported observations", since)
             except ProviderError as error:
                 # Provider messages are fixed strings without secrets, such as "LM Studio is not reachable".
                 notices.append(f"Web research is temporarily unavailable: {error}")
+                record("research", "Local Qwen pipeline", "failed", str(error), since)
             except (ValidationError, AttributeError, KeyError, TypeError, ImportError):
                 notices.append("Web research is temporarily unavailable.")
+                record("research", "Local Qwen pipeline", "failed", "Unexpected local pipeline error", since)
+            notices += [note for note in dict.fromkeys(notes) if note not in notices]
         return artist, notices
 
     @staticmethod
@@ -194,9 +459,13 @@ class ArtistResearchService:
 
 
 def build_artist_service(store: ResearchStore):
+    history = MarketHistory(ROOT / os.getenv("CROWDOS_FESTIVAL_HISTORY_DIR", "data"))
+    regional_csv = os.getenv("CROWDOS_MARKET_OBSERVATIONS_CSV", "").strip()
+    market_csv = ROOT / regional_csv if regional_csv else None
     if os.getenv("CROWDOS_OFFLINE") == "1":
         return ArtistResearchService(
             store, None, LocalDatasetProvider(ROOT / "data" / "artist_demo.json"), ManualInputProvider(store),
+            history=history, market_csv=market_csv,
         )
     http = ProviderHttp(research_user_agent())
     enrichers = []
@@ -207,15 +476,20 @@ def build_artist_service(store: ResearchStore):
     ticketmaster = os.getenv("TICKETMASTER_API_KEY", "").strip()
     if ticketmaster and os.getenv("CROWDOS_TICKETMASTER_APPROVED") == "1":
         enrichers.append(("Ticketmaster", TicketmasterProvider(http, ticketmaster)))
+    mode = os.getenv("CROWDOS_RESEARCH_MODE", "hybrid").strip().lower() or "hybrid"
+    if mode not in MODES:
+        raise ValueError(f"CROWDOS_RESEARCH_MODE must be one of: {', '.join(MODES)}")
+    # The LOCAL pipeline is optional: it is built only when a site policy is configured.
     return ArtistResearchService(
         store, MusicBrainzProvider(http), LocalDatasetProvider(ROOT / "data" / "artist_demo.json"),
         ManualInputProvider(store), enrichers, build_web_research(http, store), soundcharts,
+        history=history, market_csv=market_csv, openai=build_openai_research(store), default_mode=mode,
     )
 
 
 def research_user_agent():
     # Publishers such as Wikimedia reject bot traffic without contact details.
-    contact = os.getenv("CROWDOS_RESEARCH_CONTACT", "").strip()
+    contact = os.getenv("CROWDOS_RESEARCH_CONTACT", "https://github.com/ionescuedy16/OutOfToken").strip()
     return f"CROWDOS/0.2 (Team OutOfToken{'; ' + contact if contact else ''})"
 
 
@@ -234,9 +508,10 @@ def build_web_research(http, store):
     path = os.getenv("CROWDOS_SITE_POLICIES", "").strip()
     if not path or os.getenv("CROWDOS_WEB_RESEARCH", "1").strip() == "0":
         return None
+    # Search may be "none": organizer URLs and Wikidata links still work without it.
     search = build_search_provider(http, store)
     model = build_local_model(http)
-    if search is None or model is None:
+    if model is None:
         return None
     renderer = PlaywrightRenderer(http) if os.getenv("CROWDOS_PLAYWRIGHT", "0").strip() == "1" else None
     website = PublicWebsiteProvider(http, store, load_site_policies(path), renderer)
@@ -246,7 +521,7 @@ def build_web_research(http, store):
         raise ValueError(f"CROWDOS_SEARCH_LANGUAGES supports: {', '.join(LANGUAGE_REGIONS)}")
     return WebResearchProvider(
         search, website, model, languages=languages,
-        max_queries=int(os.getenv("CROWDOS_SEARCH_MAX_QUERIES", "6")),
+        max_queries=int(os.getenv("CROWDOS_SEARCH_MAX_QUERIES", "8")),
         max_pages=int(os.getenv("CROWDOS_RESEARCH_MAX_PAGES", "4")),
         page_chars=int(os.getenv("CROWDOS_LOCAL_MODEL_PAGE_CHARS", "3000")),
     )

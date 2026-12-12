@@ -22,6 +22,9 @@ export interface ForecastSettings {
   baseline_conversion: number;
   artist_conversion: number;
   missing_reach_strength: number;
+  reach_model?: "adaptive" | "fixed";
+  adaptive_strength?: number;
+  reference_listeners?: number;
   overlap_strength: number;
   show_up_rate: number;
   scenario_spread: number;
@@ -113,6 +116,7 @@ export interface ForecastComparison {
     lineup_demand_delta: number;
     overlap_reduction_delta: number;
     total_sales_delta: number;
+    unconstrained_demand_delta: number;
     unmet_demand_delta: number;
     attendance_delta: number;
     largest_segment_deltas: { segment_id: string; incremental_demand_delta: number }[];

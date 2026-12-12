@@ -11,19 +11,22 @@ export function ForecastResults({ result }: { result: ForecastComparison }) {
   const names = Object.fromEntries(result.affinity.artists.map(a => [a.id, a.name + (a.context ? ` · ${a.context}` : "")]));
   const rows = [
     ["Baseline demand", "baseline_future_demand"], ["Incremental demand", "additional_lineup_demand"],
-    ["Final ticket sales", "estimated_total_ticket_sales"], ["Unmet demand", "unmet_demand"], ["Estimated attendees", "estimated_attendees"],
+    ["Unconstrained total ticket demand", "total_ticket_demand"],
+    ["Inventory-constrained ticket sales", "estimated_total_ticket_sales"],
+    ["Unmet demand", "unmet_demand"], ["Estimated attendees", "estimated_attendees"],
   ] as const;
   return <div className="stack">
     <section className="panel"><div className="panel-head"><h2>Sales outlook</h2><span className="pill">{result.diagnostics.status} · HEURISTIC</span></div>
       <div className="outlook" aria-label="Sales range relative to ticket inventory">{result.scenarios.map(s=>{
         const low=s.low.estimated_total_ticket_sales, base=s.base.estimated_total_ticket_sales, high=s.high.estimated_total_ticket_sales;
         const scale=(value:number)=>Math.min(100,value/Math.max(1,result.maximum_inventory)*100);
-        return <div key={s.name}><div className="range-label"><b>{s.name}</b><span>{count.format(base)} of {count.format(result.maximum_inventory)} tickets</span></div>
+        return <div key={s.name}><div className="range-label"><b>{s.name}</b><span>{count.format(s.base.total_ticket_demand)} demand · {count.format(base)} sales</span></div>
           <div className="range-track"><span className="range-sold" style={{width:`${scale(result.already_sold)}%`}}/><span className="range-band" style={{left:`${scale(low)}%`,width:`${Math.max(0,scale(high)-scale(low))}%`}}/><span className="range-base" style={{left:`${scale(base)}%`}}/></div>
         </div>;
       })}<small>Cyan fill · Already sold  /  Purple band · Low to high  /  White marker · Base</small></div>
       <div className="table-scroll"><table><thead><tr><th>Base case</th>{result.scenarios.map(s => <th key={s.name}>{s.name}</th>)}</tr></thead>
       <tbody>{rows.map(([label, key]) => <tr key={key}><th>{label}</th>{result.scenarios.map(s => <td key={s.name}>{count.format(s.base[key])}</td>)}</tr>)}
+      <tr><th>Low / Base / High demand</th>{result.scenarios.map(s => <td key={s.name}>{[s.low, s.base, s.high].map(v=>count.format(v.total_ticket_demand)).join(" / ")}</td>)}</tr>
       <tr><th>Low / Base / High sales</th>{result.scenarios.map(s => <td key={s.name}>{[s.low, s.base, s.high].map(v=>count.format(v.estimated_total_ticket_sales)).join(" / ")}</td>)}</tr></tbody></table></div>
     </section>
     <div className="two">{result.scenarios.map(s => <section className="panel" key={s.name}><h2>{s.name} · Artist contribution</h2>
@@ -32,10 +35,16 @@ export function ForecastResults({ result }: { result: ForecastComparison }) {
       <p className="muted">Affinity adjustment reduced demand by {count.format(s.demand_reduction_from_overlap)}.</p>
     </section>)}</div>
     {result.comparisons.map(d => <section className="panel" key={d.compared}><h2>{d.compared} compared with {d.reference}</h2>
-      <p>Sales {signed.format(d.total_sales_delta)} · Lineup demand {signed.format(d.lineup_demand_delta)} · Overlap reduction {signed.format(d.overlap_reduction_delta)}</p>
+      <p>Unconstrained demand {signed.format(d.unconstrained_demand_delta)} · Sales {signed.format(d.total_sales_delta)} · Overlap reduction {signed.format(d.overlap_reduction_delta)}</p>
       <p className="muted">Added {d.added.map(id=>names[id]).join(", ") || "none"} · Removed {d.removed.map(id=>names[id]).join(", ") || "none"}</p>
       <p className="muted">{d.largest_segment_deltas.map(row=>`${row.segment_id} ${signed.format(row.incremental_demand_delta)}`).join(" · ")}</p>
     </section>)}
+    {!!result.local_reach.length && <section className="panel"><h2>Forecast reach inputs</h2>
+      <ul className="metric-list">{result.local_reach.map(reach => <li key={reach.artist_id}>
+        <span>{names[reach.artist_id]}</span>
+        <span>{reach.estimated_local_listeners === null ? "" : `${count.format(reach.estimated_local_listeners)} listeners · `}{reach.explanation}</span>
+      </li>)}</ul>
+    </section>}
   </div>;
 }
 

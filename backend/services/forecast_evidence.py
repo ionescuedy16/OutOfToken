@@ -22,6 +22,7 @@ def observations(artist, metric, unit, as_of):
         if (
             isinstance(item, ArtistEvidence) and item.metric == metric and item.unit == unit
             and item.status in RELIABILITY and item.value is not None and 0 <= item.value <= 10**15
+            and (item.provider_measurement is None or item.provider_measurement.check == "consistent")
             and item.timestamp.astimezone(UTC).date() <= as_of
         ):
             yield item
@@ -97,22 +98,42 @@ def artist_reach(artist, market, settings, geo):
         share = geo.get(key, {}).get(market.country)
         if share is None or (share.status == DataStatus.DEMO) != (item.status == DataStatus.DEMO):
             continue
+        if item.status != DataStatus.DEMO and (
+            item.timestamp.date() != share.timestamp.date()
+            or "not stated" in item.period.casefold()
+            or item.source.url != share.source.url
+            or item.status == DataStatus.ESTIMATED
+        ):
+            continue
         weakest = min((item.status, share.status), key=RELIABILITY.__getitem__)
         derived_status = DataStatus.DEMO if weakest == DataStatus.DEMO else DataStatus.ESTIMATED
         estimates.append((RELIABILITY[weakest] * 0.9, item.value * share.value / 100,
                           derived_status, [item.source] if item.source == share.source else [item.source, share.source],
                           "Global listeners multiplied by a matching local share from the same platform and period."))
+    base = settings.missing_reach_strength
     if not estimates:
+        if getattr(settings, "reach_model", "fixed") == "adaptive":
+            from backend.services.adaptive_reach import adaptive_reach
+            reach, level, coverage, adjustments = adaptive_reach(artist, market, settings)
+        else:
+            reach, level, coverage, adjustments = base, "prior", 0.0, []
+        adjusted = level != "prior"
         return ArtistReach(
-            artist_id=artist.id, estimated_local_listeners=None, reach_strength=settings.missing_reach_strength,
-            source_status=DataStatus.UNAVAILABLE,
-            explanation="Local streaming reach is unavailable. The configured prior is used.",
+            artist_id=artist.id, estimated_local_listeners=None, reach_strength=reach,
+            source_status=DataStatus.ESTIMATED if adjusted else DataStatus.UNAVAILABLE,
+            explanation=(f"National streaming reach is unavailable. Adaptive reach {reach:.1%} adjusts the "
+                         f"{base:.0%} prior with artist evidence ({level.replace('_', ' ')}, {coverage:.0%} forecast "
+                         "coverage). No national listener count is inferred." if adjusted else
+                         f"National streaming reach is unavailable. The forecast uses the uncertain "
+                         f"reach-strength prior ({base:.0%}) for {market.country}."),
+            base_reach_strength=base, evidence_level=level, forecast_coverage=coverage, adjustments=adjustments,
         )
     _, value, status, sources, explanation = max(estimates, key=lambda row: row[0])
     return ArtistReach(
         artist_id=artist.id, estimated_local_listeners=value,
         reach_strength=value / (value + max(1.0, 0.3 * market.population)),
         source_status=status, sources=sources, explanation=explanation,
+        base_reach_strength=base, evidence_level="measured_local", forecast_coverage=1.0,
     )
 
 

@@ -220,7 +220,10 @@ export function App(){
         {(!festival||!input||!defaults)&&!loadError&&<p role="status" className="panel">Loading festival workspace…</p>}
         {festival&&input&&defaults&&<>
           {page==="overview"&&<>{error&&<p role="alert" className="notice">{error}</p>}<Overview festival={festival} input={used??input} result={result} simulation={simulation} loading={busy||simBusy} simulationError={simError} onSim={()=>used?defaultSimulation(used):void compare(input,festival)}/></>}
-          <div hidden={page!=="artists"}><ArtistResearch key={draftKey} onForecastArtist={a=>setArtists(current=>[...current.filter(c=>c.id!==a.id),a])}/></div>
+          <div hidden={page!=="artists"}><ArtistResearch key={draftKey} festivalCountry={input.market.country}
+              impactContext={input.lineups[0]?{market:input.market,settings:input.settings,lineup:input.lineups[0]}:null}
+              onCompareLineup={ids=>{setInput(current=>current&&({...current,lineups:[current.lineups[0],{...(current.lineups[1]??current.lineups[0]),name:`${current.lineups[0].name} + artist`,artist_ids:ids},...current.lineups.slice(2)]}));location.hash="ticket-forecast";}}
+              onForecastArtist={a=>setArtists(current=>[...current.filter(c=>c.id!==a.id),a])}/></div>
           {page==="audience"&&<Audience result={result}/>}
           <div hidden={page!=="ticket-forecast"}>
             {result&&input!==used&&<p className="notice">Results reflect the last comparison. Run the forecast to apply draft changes.</p>}

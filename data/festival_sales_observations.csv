@@ -1,0 +1,13 @@
+festival,year,metric,value,qualifier,as_of,source_url,notes
+"Beach, Please!",2024,tickets_sold_presale,50000,lower_bound,2024-04,https://www.kissfm.ro/kiss-kiss-in-the-mix/articol/28430/beach-please2024-e-aprope-sold-out-cu-trei-luni-inainte-de-festival,Multi-day passes; interim count.
+"Beach, Please!",2024,unique_attendees,133000,reported_rounded,2024,https://www.profit.ro/stiri/life/cati-bani-intra-in-marile-festivaluri-din-romania-untold-suntem-al-treilea-ca-marime-din-lume-selly-beach-please-21720608,Not paid ticket units.
+"Beach, Please!",2025,tickets_sold_presale,72000,reported_rounded,2024,https://www.profit.ro/stiri/life/cati-bani-intra-in-marile-festivaluri-din-romania-untold-suntem-al-treilea-ca-marime-din-lume-selly-beach-please-21720608,"Presale for 2025, not final."
+"Beach, Please!",2026,tickets_sold_presale,50000,lower_bound,2025-07-14,https://beach-please.ro/news/epic-finale-2025,"Presale for 2026, not final."
+"Beach, Please!",2025,planned_daily_capacity,150000,up_to,2025-07,https://ilmc.com/industry-news/inside-europes-biggest-hip-hop-festival/,Organiser statement; not permitted simultaneous capacity.
+"Beach, Please!",2025,planned_total_admission_capacity,600000,lower_bound,2025-07,https://ilmc.com/industry-news/inside-europes-biggest-hip-hop-festival/,"Cumulative planned capacity across festival, not daily capacity."
+"Beach, Please!",2025,peak_daily_attendance,155000,reported_rounded,2025-07-14,https://beach-please.ro/news/epic-finale-2025,"Daily traffic, not venue capacity."
+UNTOLD,2025,tickets_sold_presale,20000,lower_bound,2024-08,https://nineoclock.ro/over-427000-participants-experienced-the-magic-of-untold-in-four-days-of-the-festival/,"Presale for 2025, not final."
+UNTOLD,2027,tickets_sold_presale,40000,lower_bound,2026-08-18,https://ai.agerpres.ro/comunicate/2026/08/18/comunicat-de-pres-festivalul-untold--1585718,"Future edition, excluded from historical training."
+Electric Castle,2015,tickets_sold_presale,20000,reported_rounded,2015-05-22,https://www.digi24.ro/regional/digi24-cluj-napoca/electric-castle-si-untold-festival-sold-out-organizatorii-s-au-vazut-nevoiti-sa-suplimenteze-numarul-de-bilete-394853,Four-day passes sold; day tickets still on sale.
+SAGA,2021,reported_guests_ambiguous,45000,lower_bound,2021-09-14,https://news.pollstar.com/2021/09/14/saga-festival-romania-welcomes-45000-to-debut-edition/,Unclear unit.
+SAGA,2021,reported_attendance_ambiguous,135000,lower_bound,2023-06,https://www.cancan.ro/comunicat-de-presa-saga-festival-record-de-bilete-vandute-si-extinderea-spatiului-de-festival-loreen-castigatoarea-eurovision-2012-si-2023-se-alatura-line-up-ului-saga-20843247,Retrospective; unclear unit.

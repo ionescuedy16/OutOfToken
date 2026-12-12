@@ -1,8 +1,14 @@
 from fastapi import APIRouter, HTTPException, Request
 
+import asyncio
+import json
+
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import StreamingResponse
+
 from backend.models.contracts import HistoricalEvent
 from backend.models.research import (
-    ArtistCandidate, ArtistId, ArtistName, ArtistSearch, Country, ImportResult, ManualArtist,
+    ArtistCandidate, ArtistId, ArtistName, ArtistSearch, Country, IdentityConfirmation, ImportResult, ManualArtist,
     ResearchRequest, ResearchResult,
 )
 from backend.providers.http import ProviderError
@@ -14,9 +20,9 @@ def build_research_router(service) -> APIRouter:
     router = APIRouter(prefix="/api")
 
     @router.get("/artists/search")
-    def search(name: ArtistName) -> ArtistSearch:
+    def search(name: ArtistName, country: Country = "RO") -> ArtistSearch:
         try:
-            return service.search(name)
+            return service.search(name, country)
         except ResearchBusy:
             raise busy_response() from None
 
@@ -32,16 +38,76 @@ def build_research_router(service) -> APIRouter:
             ) from None
         except KeyError:
             raise HTTPException(404, detail="Artist profile or identity not found") from None
-        except ValueError:
-            raise HTTPException(422, detail="A valid artist name or ID is required") from None
+        except ValueError as error:
+            message = str(error) if "Spotify" in str(error) else "A valid artist name or ID is required"
+            raise HTTPException(422, detail=message) from None
         except ResearchBusy:
             raise busy_response() from None
-        except ProviderError:
-            raise HTTPException(503, detail="Artist metadata provider is temporarily unavailable") from None
+        except ProviderError as error:
+            message = str(error) if "Spotify" in str(error) else "Artist metadata provider is temporarily unavailable"
+            raise HTTPException(503, detail=message) from None
 
     @router.post("/artists/research")
     def run_research(body: ResearchRequest) -> ResearchResult:
         return research(body)
+
+    @router.post("/artists/research/stream")
+    async def stream_research(body: ResearchRequest, refresh: bool = False):
+        """NDJSON: stage events while research runs, then one result or error event."""
+        loop = asyncio.get_running_loop()
+        events = asyncio.Queue()
+
+        def run():
+            def emit(event):
+                loop.call_soon_threadsafe(events.put_nowait, event)
+
+            try:
+                result = service.research(body, refresh=refresh, progress=emit)
+                emit({"type": "result", "data": result.model_dump(mode="json")})
+            except HTTPException as error:
+                emit({"type": "error", "status": error.status_code, "detail": error.detail})
+            except IdentitySelectionRequired as error:
+                emit({"type": "error", "status": 409, "detail": {
+                    "message": "Select an artist identity.",
+                    "candidates": [item.model_dump(mode="json") for item in error.candidates],
+                }})
+            except ResearchBusy:
+                emit({"type": "error", "status": 429, "detail": "Research is busy. Retry shortly."})
+            except KeyError:
+                emit({"type": "error", "status": 404, "detail": "Artist profile or identity not found"})
+            except (ValueError, ProviderError) as error:
+                safe = "Spotify" in str(error) or "offline" in str(error)
+                emit({"type": "error", "status": 422 if isinstance(error, ValueError) else 503,
+                      "detail": str(error) if safe else "Artist metadata provider is temporarily unavailable"})
+            except Exception:
+                emit({"type": "error", "status": 500, "detail": "Research could not be completed."})
+            finally:
+                emit(None)
+
+        async def chunks():
+            worker = asyncio.create_task(run_in_threadpool(run))
+            while (event := await events.get()) is not None:
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+            await worker
+
+        return StreamingResponse(chunks(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @router.post("/artists/identity/confirm")
+    def confirm_identity(body: IdentityConfirmation) -> IdentityConfirmation:
+        service.confirm_identity(body.name, body.country, body.artist_id)
+        return body
+
+    @router.get("/research/usage")
+    def research_usage() -> dict:
+        provider = getattr(service, "openai", None)
+        if provider is None:
+            return {"configured": False, "model": None, "requests": 0, "spent_usd": 0.0, "budget_usd": 0.0,
+                    "default_mode": getattr(service, "default_mode", "quick")}
+        totals = provider.ledger.totals()
+        return {"configured": True, "model": provider.model, **totals, "budget_usd": provider.ledger.budget_usd,
+                "max_requests": provider.ledger.max_requests, "max_web_searches": provider.max_web_searches,
+                "default_mode": service.default_mode}
 
     @router.post("/artists/refresh")
     def refresh_artist(body: ResearchRequest) -> ResearchResult:

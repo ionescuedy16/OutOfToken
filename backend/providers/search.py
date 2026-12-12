@@ -23,7 +23,10 @@ from backend.models.contracts import Contract
 from backend.providers.http import ProviderError
 
 LANGUAGE_REGIONS = {"ro": "ro-ro", "en": "us-en"}
-DEFAULT_DDGS_BACKENDS = ("duckduckgo", "wikipedia")
+# Wikipedia uses the official MediaWiki API. Scraping backends such as DuckDuckGo
+# show CAPTCHAs to automated clients on many networks, so they are opt-in.
+DEFAULT_DDGS_BACKENDS = ("wikipedia",)
+CHALLENGE_COOLDOWN = 21_600
 COUNTRY_NAMES = {
     "RO": {"en": "Romania", "ro": "România"},
     "MD": {"en": "Moldova", "ro": "Republica Moldova"},
@@ -32,10 +35,17 @@ COUNTRY_NAMES = {
 # them, while for scraping backends an empty page often means a bot challenge.
 EMPTY_IS_NORMAL = frozenset({"wikipedia", "grokipedia"})
 QUERY_TEMPLATES = (
-    # (topic, language, template). Ordered by research priority. Short entity
-    # queries come first because they also work with the Wikipedia backend.
+    ("audience", "ro", '"{name}" {country} ascultători Spotify popularitate'),
+    ("events", "en", '"{name}" {country} festival concert attendance'),
+    ("events", "ro", '"{name}" {country} festival concert participanți bilete vândute'),
+    ("charts", "en", '"{name}" {country} Spotify YouTube charts'),
+    ("cities", "ro", '"{name}" {country} Spotify ascultători București Cluj Constanța Iași Timișoara'),
+    ("trends", "en", '"{name}" {country} audience demographics search interest similar artists'),
+    ("charts", "ro", '"{name}" {country} top muzical YouTube Spotify'),
     ("identity", "en", "{name} musician"),
     ("identity", "ro", "{name} formație"),
+    ("identity", "en", "{name} band"),
+    ("identity", "ro", "{name} cântăreț"),
     ("events", "ro", '"{name}" festival {country} concert'),
     ("events", "en", '"{name}" festival lineup {country}'),
     ("tickets", "ro", '"{name}" concert bilete vândute public'),
@@ -70,20 +80,31 @@ def clean_url(url):
     return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
 
 
-def research_queries(artist, languages, approved_hosts=(), limit=6):
-    """Plan bilingual queries without a model call, to keep local inference for extraction."""
+def research_queries(artist, languages, approved_hosts=(), limit=6, *, entity_only=False, editions=()):
+    """Plan bilingual queries without a model call, to keep local inference for extraction.
+
+    With only encyclopedia backends, plan short entity lookups; long or site-scoped
+    queries return nothing there and would only add requests.
+    """
     name = " ".join(artist.name.replace('"', " ").split())
-    country = COUNTRY_NAMES.get(artist.target_country or "", {})
-    queries = []
-    # Site-scoped queries reach approved publishers directly when there are few of them.
-    if 0 < len(approved_hosts) <= 4:
-        for host in approved_hosts:
-            queries.append((f'"{name}" site:{host}', languages[0]))
-    for _, language, template in QUERY_TEMPLATES:
-        if language in languages:
-            text = template.format(name=name, country=country.get(language, ""))
-            queries.append((" ".join(text.split()), language))
-    return list(dict.fromkeys(queries))[:limit]
+    code = artist.target_country or "RO"
+    country = COUNTRY_NAMES.get(code, {})
+    queries, identity = [], []
+    for topic, language, template in QUERY_TEMPLATES:
+        if language in languages and (topic == "identity" or not entity_only):
+            if topic == "cities" and code != "RO":
+                continue
+            text = template.format(name=name, country=country.get(language, code))
+            (identity if topic == "identity" else queries).append((" ".join(text.split()), language))
+    if not entity_only:
+        index = 2 if len(languages) > 1 else 1
+        leads = [(f'"{name}" "{edition.name}" {edition.edition_year} {country.get(languages[0], code)}',
+                  languages[0]) for edition in editions[:1]]
+        queries[index:index] = leads
+        scoped = [(f'"{name}" {country.get(languages[0], code)} site:{host}', languages[0])
+                  for host in approved_hosts if not host.endswith(".wikipedia.org")]
+        queries[index + len(leads):index + len(leads)] = scoped[:1]
+    return list(dict.fromkeys(queries + identity))[:limit]
 
 
 class DDGSSearchProvider:
@@ -154,7 +175,7 @@ class DDGSSearchProvider:
         from ddgs.exceptions import DDGSException, RatelimitException, TimeoutException
         with self.lock:
             now = time.monotonic()
-            if self.cooldowns.get(backend, 0) > now:
+            if self.cooldowns.get(backend, 0) > now or self.store.get("search_cooldown", backend) is not None:
                 raise ProviderError(f"Search backend {backend} is cooling down")
             time.sleep(max(0, self.next_request.get(backend, 0) - now))
             try:
@@ -170,15 +191,19 @@ class DDGSSearchProvider:
             except DDGSException as error:
                 # DDGS reports both empty pages and HTTP challenges (for example a 202
                 # anomaly page) as "No results". Back off after repeated empties.
-                if "no results" not in str(error).lower():
-                    self._fail(backend)
+                message = str(error).lower()
+                if "no results" not in message:
+                    self._fail(backend, minimum=CHALLENGE_COOLDOWN if any(
+                        term in message for term in ("captcha", "challenge", "forbidden", "403", "blocked")
+                    ) else 60)
                     raise ProviderError(f"Search backend {backend} failed") from None
                 raw = []
                 if backend not in EMPTY_IS_NORMAL:
                     self.empty_runs[backend] = self.empty_runs.get(backend, 0) + 1
                     if self.empty_runs[backend] >= 2:
                         self.empty_runs[backend] = 0
-                        self._fail(backend, minimum=120)
+                        # Usually a CAPTCHA. Do not probe again for six hours, across restarts.
+                        self._fail(backend, minimum=CHALLENGE_COOLDOWN)
                         raise ProviderError(
                             f"Search backend {backend} returned no results or a bot challenge; backing off",
                         ) from None
@@ -198,7 +223,7 @@ class DDGSSearchProvider:
                 continue  # Relative or redirect-only links carry no usable provenance.
             hits.append(SearchHit(
                 url=url, title=str(item.get("title") or "")[:300], snippet=str(item.get("body") or "")[:500],
-                provider=self.name, backend=backend, query=query, language=region.split("-")[0],
+                provider=self.name, backend=backend, query=query, language=language,
                 rank=len(hits) + 1, retrieved_at=now,
             ))
         self.store.put(
@@ -210,7 +235,14 @@ class DDGSSearchProvider:
     def _fail(self, backend, minimum=60):
         count = self.failures.get(backend, 0) + 1
         self.failures[backend] = count
-        self.cooldowns[backend] = time.monotonic() + max(minimum, min(60 * 2 ** (count - 1), 3600))
+        delay = max(minimum, min(60 * 2 ** (count - 1), 3600))
+        self.cooldowns[backend] = time.monotonic() + delay
+        # Persist so a backend restart does not immediately retry a blocked engine.
+        self.store.put("search_cooldown", backend, {"seconds": delay}, ttl=int(delay))
+
+    @property
+    def entity_only(self):
+        return all(backend in EMPTY_IS_NORMAL for backend in self.backends)
 
 
 class SearxngSearchProvider:

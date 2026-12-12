@@ -33,7 +33,7 @@ class DemandModel:
         self.ids = tuple(artist.id for artist in artists)
         self.index = {artist_id: index for index, artist_id in enumerate(self.ids)}
         self.network, self.groups, geo, preferences = build_affinity(
-            artists, events, request.fan_preferences, self.market.forecast_date,
+            artists, events, request.fan_preferences, self.market.forecast_date, self.market.country,
         )
         self.reach = [artist_reach(artist, self.market, self.settings, geo[artist.id]) for artist in artists]
         self.audience = build_audience(self.market, self.settings, artists, preferences)
@@ -207,6 +207,7 @@ def compare(reference, compared):
         lineup_demand_delta=candidate.additional_lineup_demand - baseline.additional_lineup_demand,
         overlap_reduction_delta=compared.demand_reduction_from_overlap - reference.demand_reduction_from_overlap,
         total_sales_delta=candidate.estimated_total_ticket_sales - baseline.estimated_total_ticket_sales,
+        unconstrained_demand_delta=candidate.total_ticket_demand - baseline.total_ticket_demand,
         unmet_demand_delta=candidate.unmet_demand - baseline.unmet_demand,
         attendance_delta=candidate.estimated_attendees - baseline.estimated_attendees,
         largest_segment_deltas=sorted(changes, key=lambda row: -abs(row.incremental_demand_delta))[:3],
@@ -242,7 +243,8 @@ def compare_lineups(festival, request, profiles, events):
             duration_factor=model.duration, historical_signal=model.history,
             notes=[
                 "The market is a synthetic weighted audience. Affinity is a similarity score.",
-                "Missing local reach uses a configurable prior.",
+                "Missing national reach uses a configurable uncertain prior. Covered-city totals, chart ranks, "
+                "search indices, and market relevance scores do not estimate listener counts.",
                 "The scenarios and sampled percentiles are sensitivity outputs without calibrated coverage.",
                 "Comparable forecast-cutoff labels are unavailable. No fitted accuracy is reported.",
             ],

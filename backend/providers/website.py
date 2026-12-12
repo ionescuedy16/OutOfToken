@@ -273,7 +273,8 @@ class PublicWebsiteProvider:
         if cached is not None:
             return WebsitePage.model_validate(cached)
         html = self._fetch(
-            url, hostname, ip, budget, max_bytes=500_000, interval=max(delay, 1.1),
+            # Long Wikipedia articles exceed 1 MB of HTML; text is still capped after extraction.
+            url, hostname, ip, budget, max_bytes=3_000_000, interval=max(delay, 1.1),
             content_types={"text/html", "application/xhtml+xml"},
         )
         text, method = self.extract_text(html, url), "httpx"

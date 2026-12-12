@@ -9,6 +9,7 @@ external requests.
 """
 
 import argparse
+import re
 import os
 import sys
 from datetime import date, timedelta
@@ -36,10 +37,12 @@ class RecordingTransport(httpx.BaseTransport):
     def __init__(self):
         self.inner = httpx.HTTPTransport()
         self.log = []
+        self.attempts = 0
 
     def handle_request(self, request):
-        if len(self.log) >= MAX_REQUESTS:
+        if self.attempts >= MAX_REQUESTS:
             raise httpx.ConnectError("Verification request cap reached")
+        self.attempts += 1
         response = self.inner.handle_request(request)
         self.log.append((request.method, request.url.host, request.url.path, response.status_code))
         return response
@@ -48,18 +51,35 @@ class RecordingTransport(httpx.BaseTransport):
         pass  # Each ProviderHttp call closes its client; keep the pool for the next one.
 
 
+class StreamingCapture(ProviderHttp):
+    def __init__(self, user_agent, transport, capture):
+        super().__init__(user_agent, transport)
+        self.capture = capture
+        self.payloads = []
+
+    def fetch(self, method, url, **kwargs):
+        body = super().fetch(method, url, **kwargs)
+        if self.capture and method == "GET" and "/streaming/spotify" in url and body is not None:
+            self.payloads.append((url, body))
+        return body
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--artist", default="Travis Scott")
     parser.add_argument("--country", default="RO")
     parser.add_argument("--pick", type=int, default=None, help="Candidate index when several share the name")
+    parser.add_argument("--uuid", help="Exact Soundcharts UUID, skipping name search")
+    parser.add_argument("--raw-streaming", action="store_true", help="Print successful streaming response bodies only")
     args = parser.parse_args()
+    if args.uuid and not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", args.uuid):
+        parser.error("--uuid must be a lowercase Soundcharts UUID")
 
     mode = ("access token" if os.getenv("SOUNDCHARTS_CLIENT_ID") and os.getenv("SOUNDCHARTS_CLIENT_SECRET")
             else "legacy x-app-id/x-api-key" if os.getenv("SOUNDCHARTS_APP_ID") and os.getenv("SOUNDCHARTS_API_KEY")
             else None)
     transport = RecordingTransport()
-    http = ProviderHttp("CROWDOS/0.2 (Team OutOfToken; verification)", transport)
+    http = StreamingCapture("CROWDOS/0.2 (Team OutOfToken; verification)", transport, args.raw_streaming)
     soundcharts = build_soundcharts(http)
     if soundcharts is None:
         print("FAIL: Soundcharts is not configured in this terminal.")
@@ -74,7 +94,10 @@ def main():
             store, None, LocalDatasetProvider(ROOT / "data" / "artist_demo.json"), ManualInputProvider(store),
             soundcharts=soundcharts,
         )
-        status = run(service, transport, args)
+        status = run_profile(service, transport, args, f"sc:{args.uuid}") if args.uuid else run(service, transport, args)
+        if args.raw_streaming:
+            for path, body in http.payloads:
+                print(f"\nStreaming payload for {path}\n{body.decode('utf-8', errors='replace')}")
         transport.inner.close()
         return status
 
@@ -102,10 +125,13 @@ def run(service, transport, args):
     else:
         chosen = live[0]
     print(f"    selected: {chosen.name} ({chosen.id})")
+    return run_profile(service, transport, args, chosen.id)
 
+
+def run_profile(service, transport, args, artist_id):
     before = len(transport.log)
     print(f"\n[2] Research for festival country {args.country}")
-    request = ResearchRequest(artist_id=chosen.id, country=args.country)
+    request = ResearchRequest(artist_id=artist_id, country=args.country)
     try:
         first = service.research(request)
     except ProviderError as error:
@@ -119,9 +145,17 @@ def run(service, transport, args):
     available = [item for item in profile.metrics.values() if item.value is not None]
     missing = sorted({item.metric for item in profile.metrics.values() if item.value is None})
     print(f"    metrics with values: {len(available)}")
-    for item in available[:12]:
+    focus = [item for item in available if item.geographic_scope in {
+        "streaming_listeners:WORLD", f"streaming_listeners:{args.country}",
+    }]
+    for item in focus or available[:12]:
         value = f"{item.value:,.2f}" if item.unit == "percent" else f"{item.value:,.0f}"
         print(f"      - {item.metric} = {value} {item.unit} · {item.status} · {item.geographic_scope}")
+        if item.provider_measurement:
+            measure = item.provider_measurement
+            print(f"        {measure.reported_at} · {item.period} · {measure.field} · {measure.check}")
+    for warning in profile.data_quality_warnings:
+        print(f"    DATA QUALITY {warning.code}: {warning.message}")
     print(f"    unavailable: {', '.join(missing) or 'none'}")
     for notice in first.notices:
         print(f"    notice: {notice}")

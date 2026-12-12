@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from backend.models.contracts import DataSource, DataStatus
+from backend.models.contracts import DataQualityWarning, DataSource, DataStatus, ProviderMeasurement
 from backend.providers.artists import observation, profile_from_candidate, unique_strings
 from backend.models.research import ArtistCandidate
 from backend.providers.http import ProviderError, RequestBudget
@@ -35,9 +35,6 @@ TOKEN_URL = "https://account.soundcharts.com/oauth/token"
 TOKEN_HOST = "account.soundcharts.com"
 # The permitted platform codes whose listener geography the forecast can use.
 STREAMING_PLATFORM = "spotify"
-# The forecast joins worldwide listeners to a per-country share by matching the
-# source platform and period string. Both observations use this shared period so
-# a local reach estimate can be derived from the same Spotify snapshot.
 SPOTIFY_PERIOD = "Spotify monthly snapshot"
 MAX_SIMILAR = 25
 
@@ -137,6 +134,33 @@ class SoundchartsProvider:
     def search(self, name):
         return self._search(name, RequestBudget(4))
 
+    def by_spotify(self, spotify_id):
+        """Resolve an exact identity from a Spotify artist ID (GET /api/v2.9/artist/by-platform/spotify/{id})."""
+        if not isinstance(spotify_id, str) or not spotify_id.isalnum() or len(spotify_id) != 22:
+            raise ProviderError("Invalid Spotify artist ID")
+        data = self._get(f"/api/v2.9/artist/by-platform/spotify/{spotify_id}", RequestBudget(3))
+        obj = data.get("object") if isinstance(data.get("object"), dict) else data
+        candidate = self._candidate(obj)
+        if candidate is None:
+            raise ProviderError("Soundcharts has no artist for this Spotify ID")
+        candidate.identifiers["spotify"] = spotify_id
+        return candidate
+
+    def _apply_identifiers(self, artist, uuid, budget):
+        """Store the default Spotify ID (GET /api/v2/artist/{uuid}/identifiers). Optional per plan."""
+        try:
+            data = self._get(f"/api/v2/artist/{uuid}/identifiers", budget,
+                             params={"platform": "spotify", "onlyDefault": "true", "limit": 5})
+        except ProviderError:
+            return
+        for item in data.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            identifier = item.get("identifier")
+            if isinstance(identifier, str) and identifier.isalnum() and len(identifier) == 22:
+                artist.identifiers.setdefault("spotify", identifier)
+                return
+
     def _search(self, name, budget):
         term = name.strip()
         if not term:
@@ -193,6 +217,7 @@ class SoundchartsProvider:
             raise ProviderError("Soundcharts returned a different identity")
         artist = profile_from_candidate(candidate, target_country)
         self._apply_metadata(artist, obj)
+        self._apply_identifiers(artist, uuid, budget)
         self.enrich(artist, budget=budget)
         return artist
 
@@ -243,50 +268,90 @@ class SoundchartsProvider:
         ``GET /api/v2/artist/{uuid}/streaming/spotify`` (SDK: get_local_streaming_audience)
         returns, per crawl date, the monthly listener total plus absolute listener
         counts for the top countries (``countryPlots``) and cities (``cityPlots``).
-        The latest item is used. When the plan excludes that endpoint, the listener
-        total alone comes from ``/streaming/spotify/listening`` (SDK: get_streaming_audience).
+        Geographic plots cover selected cities. Scan a bounded recent window
+        because city snapshots are weekly and global figures are daily.
         """
-        latest = self._latest(f"/api/v2/artist/{uuid}/streaming/{STREAMING_PLATFORM}", budget)
+        path = f"/api/v2/artist/{uuid}/streaming/{STREAMING_PLATFORM}"
+        snapshots = self._snapshots(path, budget, 14)
+        latest = next((item for item in snapshots if _as_count(item.get("value")) is not None), None)
+        total_path = path
         if latest is None:
-            latest = self._latest(f"/api/v2/artist/{uuid}/streaming/{STREAMING_PLATFORM}/listening", budget)
-        if latest is None:
-            return
-        observed = _parse_date(latest.get("date")) or datetime.now(UTC)
-        day = observed.date().isoformat()
-        total = _as_count(latest.get("value"))
-        if total is not None:
-            artist.metrics["soundcharts_platform_listeners"] = observation(
-                "platform_listeners", total, "listeners", source, DataStatus.VERIFIED,
-                scope="streaming_listeners:WORLD", period=SPOTIFY_PERIOD,
-                excerpt=f"Spotify monthly listeners on {day}: {total}",
-                explanation="Soundcharts Spotify monthly listener total for the selected artist UUID. "
-                            "Listeners are a streaming audience, not festival ticket buyers.",
-                timestamp=observed,
+            total_path = f"{path}/listening"
+            latest = next(iter(self._snapshots(total_path, budget, 1)), None)
+        if latest and _as_count(latest.get("value")) is not None:
+            artist.metrics["soundcharts_platform_listeners"] = self._worldwide(
+                latest, source, total_path, "provider_reported",
             )
         target = artist.target_country
-        for row in (latest.get("countryPlots") or [])[:60]:
+        geographic = next((item for item in snapshots if item.get("countryPlots") or item.get("cityPlots")), {})
+        if not geographic:
+            return
+        observed = _parse_date(geographic["date"])
+        day = observed.date().isoformat()
+        total = _as_count(geographic.get("value"))
+        countries = _plot_rows(geographic, "countryPlots", 60)
+        cities = _plot_rows(geographic, "cityPlots", 100)
+        comparable = [row for row in countries + cities if _same_window(geographic, row)]
+        conflict = total is not None and any(_as_count(row.get("value")) > total for row in comparable)
+        incomparable = total is None or len(comparable) != len(countries) + len(cities)
+        if latest is not None and latest is not geographic:
+            artist.data_quality_warnings.append(DataQualityWarning(
+                code="soundcharts_separate_snapshots",
+                message=f"Soundcharts worldwide listeners ({latest['date']}) and geographic coverage "
+                        f"({geographic['date']}) come from different snapshots. Use the paired row for validation.",
+            ))
+        if conflict:
+            largest = max(_as_count(row["value"]) for row in comparable)
+            artist.data_quality_warnings.append(DataQualityWarning(
+                code="soundcharts_geography_exceeds_total",
+                message=f"Soundcharts Spotify geography on {day} reports {largest:,} listeners for a geographic "
+                        f"subset but {total:,} worldwide in the same response row. The original counts are "
+                        "shown. This snapshot is excluded from estimates.",
+            ))
+        if incomparable:
+            artist.data_quality_warnings.append(DataQualityWarning(
+                code="soundcharts_geography_window_unconfirmed",
+                message=f"Soundcharts geographic coverage on {day} has no comparable worldwide count or has "
+                        "different row-level reporting dates. Affected values are shown without a derived share.",
+            ))
+        paired_check = "conflict" if conflict else "incompatible" if incomparable else "consistent"
+        if total is not None:
+            key = "soundcharts_platform_listeners" if latest is geographic else "soundcharts_geographic_worldwide"
+            artist.metrics[key] = self._worldwide(geographic, source, path, paired_check)
+
+        def annotate(item, row, field):
+            check = paired_check if conflict else (
+                "incompatible" if total is None or not _same_window(geographic, row) else "consistent"
+            )
+            item.provider_measurement = ProviderMeasurement(
+                endpoint=path, reported_at=str(row.get("date", geographic["date"])), field=field, check=check,
+            )
+            return item
+
+        for row in countries:
             country = _valid_country(row.get("countryCode")) if isinstance(row, dict) else None
             listeners = _as_count(row.get("value")) if country else None
             if listeners is None:
                 continue
-            artist.metrics[f"soundcharts_local_{country}"] = observation(
-                "local_listener_reach", listeners, "listeners", source, DataStatus.VERIFIED,
+            item = observation(
+                "covered_city_listener_reach", listeners, "listeners", source, DataStatus.VERIFIED,
                 scope=f"streaming_listeners:{country}", period=SPOTIFY_PERIOD,
-                excerpt=f"Spotify monthly listeners in {country} on {day}: {listeners}",
-                explanation="Soundcharts country-level Spotify listener count for the selected artist UUID. "
-                            "Soundcharts lists top countries only; an absent country is unknown, not zero.",
+                excerpt=f"Spotify monthly listeners in covered cities in {country} on {day}: {listeners}",
+                explanation="Soundcharts aggregates its top-city coverage into a country ranking. "
+                            "This figure covers the reported cities. Nationwide listeners are unavailable from this snapshot.",
                 timestamp=observed,
             )
-            if total:
+            artist.metrics[f"soundcharts_covered_{country}"] = annotate(item, row, "items[].countryPlots[].value")
+            if total and not conflict and _same_window(geographic, row):
                 share = round(100 * listeners / total, 4)
-                artist.metrics[f"soundcharts_geo_{country}"] = observation(
-                    "geographic_audience_share", share, "percent", source, DataStatus.ESTIMATED,
+                artist.metrics[f"soundcharts_covered_share_{country}"] = observation(
+                    "covered_city_audience_share", share, "percent", source, DataStatus.ESTIMATED,
                     scope=f"streaming_listeners:{country}", period=SPOTIFY_PERIOD,
                     excerpt=f"{listeners} of {total} Spotify monthly listeners in {country} on {day} ({share:g}%)",
-                    explanation="Share computed by CROWDOS from two Soundcharts fields of the same snapshot.",
+                    explanation="Computed by CROWDOS using the same response row after consistency checks. "
+                                "Coverage is partial and the provider's stitching of reporting windows is unconfirmed.",
                     timestamp=observed,
                 )
-        cities = [row for row in (latest.get("cityPlots") or []) if isinstance(row, dict)]
         kept = [row for row in cities if _valid_country(row.get("countryCode")) == target] + cities[:10]
         for row in kept:
             country = _valid_country(row.get("countryCode"))
@@ -298,21 +363,38 @@ class SoundchartsProvider:
             key = f"soundcharts_city_{country}_{city}"
             if key in artist.metrics:
                 continue
-            artist.metrics[key] = observation(
+            item = observation(
                 "city_listener_reach", listeners, "listeners", source, DataStatus.VERIFIED,
                 scope=f"streaming_listeners:{country}:{city}", period=SPOTIFY_PERIOD,
                 excerpt=f"Spotify monthly listeners in {city}, {country} on {day}: {listeners}",
                 explanation="Soundcharts city-level Spotify listener count (top cities only).",
                 timestamp=observed,
             )
+            artist.metrics[key] = annotate(item, row, "items[].cityPlots[].value")
 
-    def _latest(self, path, budget):
+    @staticmethod
+    def _worldwide(row, source, path, check):
+        observed = _parse_date(row["date"])
+        total = _as_count(row["value"])
+        item = observation(
+            "platform_listeners", total, "listeners", source, DataStatus.VERIFIED,
+            scope="streaming_listeners:WORLD", period=SPOTIFY_PERIOD,
+            excerpt=f"Spotify monthly listeners on {observed.date()}: {total}",
+            explanation="Worldwide Spotify monthly listeners reported by Soundcharts.",
+            timestamp=observed,
+        )
+        item.provider_measurement = ProviderMeasurement(
+            endpoint=path, field="items[].value", reported_at=row["date"], check=check,
+        )
+        return item
+
+    def _snapshots(self, path, budget, limit):
         try:
-            data = self._get(path, budget, params={"sortBy": "date", "sortOrder": "desc", "offset": 0, "limit": 1})
+            data = self._get(path, budget, params={"sort": "desc", "offset": 0, "limit": limit})
         except ProviderError:
-            return None
-        items = [item for item in data.get("items") or [] if isinstance(item, dict)]
-        return max(items, key=lambda item: str(item.get("date") or ""), default=None)
+            return []
+        items = [item for item in data.get("items") or [] if isinstance(item, dict) and _parse_date(item.get("date"))]
+        return sorted(items, key=lambda item: _parse_date(item["date"]), reverse=True)[:limit]
 
     def _apply_similar(self, artist, uuid, source, budget):
         try:
@@ -367,3 +449,26 @@ def _parse_date(value):
         except ValueError:
             return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _plot_rows(snapshot, field, limit):
+    rows = snapshot.get(field)
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows[:limit] if isinstance(row, dict) and _as_count(row.get("value")) is not None
+            and _valid_country(row.get("countryCode"))]
+
+
+def _same_window(snapshot, plot):
+    # A plot can inherit its response row's crawl date. Explicit component
+    # dates or window bounds must agree when the provider supplies them.
+    same_dates = all(
+        field not in plot or (
+            _parse_date(plot[field]) is not None and _parse_date(plot[field]) == _parse_date(snapshot.get(field))
+        )
+        for field in ("date", "startDate", "endDate")
+    )
+    return same_dates and all(
+        field not in plot or plot[field] is not None and plot[field] == snapshot.get(field)
+        for field in ("metric", "unit", "platform", "period")
+    )

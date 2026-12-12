@@ -30,6 +30,15 @@ Numerical inputs retain the Phase 02 source status, period and excerpt. The engi
 
 The geographic and age metrics also accept social_followers and ticket_buyers as distinct populations. The supported age bins are under18, 18-24, 25-34, 35-44 and 45+. Age scope accepts WORLD or a two-letter country. Conflicting duplicate bins, totals above 100%, and free-text populations with unresolved meaning are excluded from comparisons. The fictional dataset's legacy scoped listener fields remain supported.
 
+### Research evidence admitted to the forecast
+
+The forecast reads only `ArtistEvidence` that has a status of VERIFIED, USER_PROVIDED, ESTIMATED or DEMO, has an available value, and is either unpaired with a provider measurement or passed its consistency check (`provider_measurement.check == "consistent"`). Contradictory or unpaired provider snapshots stay visible with data-quality warnings and are excluded. That covers Soundcharts covered-city reach above the same-row worldwide total, as in the Ian production sample of 303,227 covered-city listeners against 284,723 worldwide.
+
+- **Covered-city reach.** `covered_city_listener_reach` and `covered_city_audience_share` describe Soundcharts' top-city coverage, not nationwide listeners. They are never forecast inputs and never shares of national audience.
+- **OpenAI facts** are ESTIMATED with `validation_status: cited_quote` and reliability 0.45. One reaches local reach only if validation mapped it to the exact `local_listener_reach` scope (`streaming_listeners:RO`) because the quote states monthly listeners in Romania. A matched-share estimate also needs a non-ESTIMATED share from the same platform and period.
+- **Popularity is not demand.** Search interest, chart ranks and the Romanian Market Relevance Score never become listener counts or ticket demand. Concert attendance, tickets sold, venue capacity and daily admissions are displayed but are not demand inputs. Festival-wide attendance is never assigned to an act.
+- **Missing evidence** stays null. The forecast then uses the labeled reach-strength prior described below.
+
 Local streaming reach uses a directly scoped count or global listeners × a matching country share on the same platform and in the same period. Multiple complete sources are ranked by evidence quality. A computed count is labeled ESTIMATED or DEMO. Reach strength is local listeners divided by local listeners plus 30% of total market population, with a minimum denominator offset of one. A missing count stays null and the formula uses the configured reach-strength prior, 0.35 by default. Local reach affects interest strength. Each listener count remains a source metric and is never added to market population.
 
 ## Audience and overlap

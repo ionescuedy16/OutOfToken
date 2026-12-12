@@ -3,7 +3,7 @@ from time import monotonic
 
 from pydantic import ValidationError
 
-from backend.models.contracts import DataSource, DataStatus
+from backend.models.contracts import DataStatus
 from backend.models.copilot import ArtistArgs, CompareArgs, EmptyArgs, Evidence, IncrementArgs, ScenarioArgs, ScenarioCard, SearchArgs
 from backend.models.forecast import ForecastRequest
 from backend.models.research import ResearchRequest
@@ -127,7 +127,8 @@ class PlanningTools:
             if self.fresh_research:
                 raise ValueError("Fresh artist research budget reached; use cached profiles for further comparisons")
             self.fresh_research += 1
-        result = cached or self.research.research(ResearchRequest(artist_id=artist_id, country=self.country))
+        # QUICK keeps Copilot turns within their time budget and never spends OpenAI research budget.
+        result = cached or self.research.research(ResearchRequest(artist_id=artist_id, country=self.country, mode="quick"))
         for note in result.notices:
             self.add("limitation", "Research coverage", note)
         return self._profile(result.profile, result.cached)

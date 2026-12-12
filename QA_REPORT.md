@@ -1,5 +1,7 @@
 # CROWDOS final QA
 
+> **Update 2026-12-12 (cleanup release).** The backend suite now has 101 tests (100 pass, 1 opt-in live test skipped). The tests cover OpenAI research (mocked), identity, Demand Potential, Adaptive Reach and Artist Impact. The frontend build, 2 frontend tests and the offline smoke test pass. The section below records the original Phase 06 QA run.
+
 The production frontend build, 42 backend tests, two frontend playback tests, and isolated live HTTP smoke tests passed. The smoke tests started Uvicorn and Vite together and sent real requests through the Vite API proxy. Both the credential-free and synthetic credential-sentinel modes passed.
 
 | Requirement | Executed coverage |

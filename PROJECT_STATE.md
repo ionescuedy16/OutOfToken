@@ -11,6 +11,95 @@ The offline demo is ready for local startup after dependencies are installed. Se
 
 ## Shipped
 
+### Cleanup release (2026-12-12, uncommitted)
+
+- **Removed:** unused placeholder contracts (`AudienceSegment`, `LineupScenario`, `TicketForecast`, `PerformanceSlot`, `SimulationFrame`) from `backend/models/contracts.py` and `frontend/src/contracts.ts`, plus unused imports.
+- **Moved:** `beautifulsoup4` to `backend/requirements-local.txt`, because only the LOCAL page extractor uses it.
+- **Updated:** `.env.example` now has labeled sections and documents `CROWDOS_DEMAND_WEIGHTS`, `CROWDOS_WEB_RESEARCH` and `CROWDOS_LOCAL_MODEL`.
+- **Unchanged:** forecast mathematics, defaults, data and tests. Adaptive Reach is the default; Fixed Reach is still available.
+
+### Phase 08 · OpenAI research and simplified architecture (2026-12-12, uncommitted)
+
+The primary research workflow uses three sources: Soundcharts, the Romanian festival CSVs and OpenAI Responses `web_search`. It runs without LM Studio, DDGS, Playwright or Trafilatura. Those moved to the optional LOCAL mode and `backend/requirements-local.txt`. A test that blocked those imports confirmed the app starts and serves research without them.
+
+**Modes.** QUICK uses no AI. HYBRID is the default and calls OpenAI only for open local-market gaps. AI RESEARCH always calls OpenAI on a cache miss. LOCAL is the existing Qwen pipeline. The Copilot uses QUICK.
+
+**Model.** `gpt-6.1-terra`. The requested `gpt-5-mini` was shut down on 2026-12-11 and OpenAI lists `gpt-6.1-terra` as its replacement. A configured `gpt-5-mini` is mapped to it.
+
+**Pipeline stages.** Identify, Soundcharts, history, research, validate, then build. Stage events are streamed as NDJSON (`POST /api/artists/research/stream`), and each response includes provider statuses, usage, the identity assessment and the research timestamp.
+
+**Validation.** OpenAI facts must cite a URL that the API itself reports, then pass the existing evidence rules. They are stored as ESTIMATED with `validation_status: cited_quote`. Every observation now carries a `validation_status`.
+
+**Budget.** `UsageLedger` reserves the worst-case cost before sending a request, persists actual usage in SQLite, and enforces `CROWDOS_OPENAI_BUDGET_USD` (default $5) and `CROWDOS_OPENAI_MAX_REQUESTS` (60). Prices are configurable, with defaults checked on 2026-12-12. Answers are cached for 7 days and a cached answer costs $0.
+
+**Identity.** The hard-coded `{"ian","oscar","rava"}` ranking and the `ROMANIAN_IDENTITY_NAMES` archive gate were replaced by evidence rules (`backend/services/identity.py`): organizer confirmation (persisted), related-artist overlap with archive lineups, cited AI verdicts, or provider country. Spotify URLs resolve through Soundcharts `by-platform`, and Soundcharts `identifiers` stores the Spotify ID. Homonyms require a selection and are never merged.
+
+**Frontend.** Artist Intelligence gained:
+- mode selector and Spotify URL input;
+- six-stage progress, with a 210 s client timeout;
+- provider status list, identity panel with a **Confirm** action, and data-quality warnings;
+- validation labels, cost, cache status and last-research time;
+- an "unreliable" label when relevance coverage is below 50%.
+
+| Path | Responsibility |
+| --- | --- |
+| backend/providers/openai_research.py | Responses request, citation collection, strict schema, validation through `WebResearchProvider.apply` |
+| backend/services/research_budget.py | Pricing, reservations, persistent usage, budget and request limits |
+| backend/services/identity.py | Spotify URL parsing, identity mappings, evidence-based identity assessment |
+| backend/tests/test_openai_research.py | Mocked OpenAI, budget, modes, cache, Ian homonym regression, Spotify URL and streaming tests |
+| scripts/openai_research_check.py | Bounded live verification with a per-run budget |
+
+**Verification on 2026-12-12**
+
+| Check | Type | Result |
+| --- | --- | --- |
+| Backend suite | Mocked | 84 passed, 1 opt-in live test skipped. The 8 new tests cover the Ian homonyms, cited-quote validation, budget refusal before sending, cache reuse, partial results on OpenAI failure and the stream stages |
+| Frontend tests and production build | Local | Passed |
+| `qa_smoke.py`, with and without key | Local | Passed |
+| Soundcharts sandbox (Billie Eilish, Tones and I, Spotify URL `2NjfBq1NflQcKSeiDooVjY`) | **Live** | Spotify URL resolved to `sc:ca22091a-…`. The Spotify ID was read from `/identifiers`. Worldwide listeners were VERIFIED with `provider_consistent`. RO reach stayed unavailable |
+| UI with Playwright (Vite + backend, sandbox, no OpenAI key) | **Live** | Mode selector, provider statuses, identity panel, "OpenAI not configured" status, and SQLite cache reuse on the second request all shown. Archive "Ian" resolved via `history:` |
+| OpenAI web search (Ian, RAVA, Oscar, INNA, Travis Scott) | **Not run** | `OPENAI_API_KEY` is not set in this environment. No OpenAI requests were made and $0 was spent |
+| Soundcharts production (Ian UUIDs, RAVA, Oscar, INNA) | **Not run** | Only sandbox credentials are available. The sandbox serves two artists and only the search term "billie eilish" |
+
+The sandbox intermittently returned HTTP 401 for valid sandbox credentials, either on metadata (research fails with a 503 message) or on streaming (the provider is marked `partial`). MusicBrainz timed out from this network during the session.
+
+**Live commands once keys are available** (backend terminal):
+
+```powershell
+$env:OPENAI_API_KEY = Read-Host 'OpenAI API key' -MaskInput
+$env:CROWDOS_SOUNDCHARTS_APPROVED = '1'
+$env:SOUNDCHARTS_CLIENT_ID = Read-Host 'Soundcharts client ID'
+$env:SOUNDCHARTS_CLIENT_SECRET = Read-Host 'Soundcharts client secret' -MaskInput
+.\.venv\Scripts\python.exe scripts/openai_research_check.py --budget 1 --artist sc:11e81bcd-6ed9-eb76-9c69-a0369fe50396 --artist sc:d4bb3a88-361b-474a-a2ca-a01bcfd52d28 --artist RAVA --artist Oscar --artist INNA --artist "Travis Scott"
+```
+
+### Romania-first Artist Intelligence
+
+Research now resolves a target market before presenting audience evidence. The `market` profile field exposes national listener counts and shares, cities, chart ranks, search interest, demographics, appearances, edition-level records, and the estimated relevance score. SQLite continues to cache live profiles by artist and country. The profile cache key changed so legacy Soundcharts country plots cannot surface as nationwide counts. Research refreshes those profiles and reuses independent caches where applicable.
+
+The bundled Romanian archives supply stable fallback identities and previous lineup listings for Beach, Please!, UNTOLD, Electric Castle, Neversea, and SAGA. The forecast consumes local listener or matched-share evidence and historical lineup relationships. It keeps global listeners as context and applies the configurable reach-strength prior where country data is missing. Ticket Forecast exposes unconstrained demand, inventory-constrained sales, and both deltas between lineups. [Provider setup and evidence policy](DATA_SOURCES.md#romanian-market-sources-and-access)
+
+### Romania-first verification
+
+The Soundcharts consistency follow-up reproduced the reported Ian counts in regression tests. The production transcript provided endpoint statuses and mapped values. It omitted raw response rows and timestamps. Fresh calls for Ian, INNA, RAVA, Oscar, Travis Scott, Yeat and Playboi Carti were blocked by unavailable production credentials in the verification terminal. A separate DNS probe for the Soundcharts host also failed. The cached Travis Scott profile and the separate lowercase `ian` UUID had worldwide values but no Romanian coverage value to compare. The prevalence of this inconsistency is unverified. [Diagnostic procedure and interpretation](DATA_SOURCES.md#soundcharts-spotify-consistency-checks)
+
+The December 12, 2026 run used the real application adapters with fresh temporary research state. The workspace could not resolve MusicBrainz or reach LM Studio at `127.0.0.1:1234`. No approved Soundcharts production credentials were in the backend environment. The LM Studio readiness gate prevented Wikidata, DDGS, and page download calls. Forecasts below use sourced historical CSV records with an uncertain 35% reach-strength prior. The global and national streaming metrics, national audience share, city figures, chart performance, Trends, demographics and artist-specific concert counts were unavailable for every artist in this run.
+
+| Artist | Romanian historical evidence | Relevance (estimated) | End-to-end | Model calls | Forecast |
+| --- | --- | ---: | ---: | ---: | --- |
+| Travis Scott | Beach, Please! 2024 · [Profit.ro](https://www.profit.ro/stiri/life/cati-bani-intra-in-marile-festivaluri-din-romania-untold-suntem-al-treilea-ca-marime-din-lume-selly-beach-please-21720608) | 25 | 6.03 s | 0 | Compatible |
+| Yeat | Beach, Please! 2024, 2025, 2026 · [Organizer archive](https://beach-please.ro/previous-editions) | 50 | 5.73 s | 0 | Compatible |
+| Playboi Carti | Beach, Please! 2026 listing, performance disputed · [Organizer archive](https://beach-please.ro/previous-editions) · [InfoMusic](https://www.infomusic.ro/2026/07/playboi-carti-nu-a-venit-beach-please-2026-ce-spun-organizatorii/) | Unavailable | 5.72 s | 0 | Compatible |
+| INNA | Neversea 2019 · [iConcert](https://www.iconcert.ro/recenzii/neversea-festival-2019) | 25 | 5.62 s | 0 | Compatible |
+| Ian | Beach, Please! 2022 · [Organizer archive](https://beach-please.ro/previous-editions) | 25 | 5.67 s | 0 | Compatible |
+| Oscar | Beach, Please! 2022 · [Organizer archive](https://beach-please.ro/previous-editions) | 25 | 5.75 s | 0 | Compatible |
+| RAVA | Beach, Please! 2022 · [Organizer archive](https://beach-please.ro/previous-editions) | 25 | 5.64 s | 0 | Compatible |
+| Subcarpați | Electric Castle 2018 and 2023 · [Monitorul de Cluj](https://www.monitorulcj.ro/electric-castle/111608-10-ani-de-la-prima-editie-de-electric-castle-festivalul-s-a-lansat-cu-32000-de-participanti-92-de-artisti-si-4000-de-camperi) · [Știrile ProTV](https://stirileprotv.ro/show-buzz/entertainment/final-intens-pentru-electric-castle-2023-s-au-facut-deja-primele-abonamente-pentru-editia-10.html) | 50 | 5.69 s | 0 | Compatible |
+
+Available scores in this run had 25% evidence coverage and about 19% confidence. Year-only listings from 2026 appear in the profile and first enter scoring in 2027. Both test lineups reached the 100,000-ticket inventory ceiling. Unconstrained demand was 299,040 for the eight-artist lineup and 123,217 for Travis Scott alone. These are scenario outputs from the configured prior and synthetic market.
+
+Backend regression verification passed 73 tests with one opt-in DDGS live test skipped. Frontend verification passed both tests and the production build. FastAPI and Vite both reported successful startup. Browser control was stopped before the app flow could be verified.
+
 Phase 01 remains intact. The React shell reads festival state, shows the Beach, Please!-inspired demo inventory and assumptions, and edits three stages through FastAPI. The demo has 30,000 already-sold tickets and a maximum inventory of 100,000. Stage edits persist in JSON.
 
 Phase 02 adds the artist search and evidence view, an automated research service, optional public-source AI enrichment, organizer artist submissions, and historical CSV imports. Search resolves identity through the SQLite cache, then the configured Soundcharts music intelligence provider, then MusicBrainz, then organizer and local records, tolerating an outage in any one provider. Search shows candidate IDs, origin country and disambiguation. Select an ID to research or refresh a profile for a target festival country. A `sc:` Soundcharts identity contributes a Spotify listener count, per-country listener geography and related artists; a `soundcharts` identifier on another identity links it for the same enrichment. Name-only research accepts a single exact candidate and returns HTTP 409 with choices whenever selection is needed. The festival country scopes enrichment and caching. Artist origin comes from the chosen identity.
@@ -208,3 +297,29 @@ Invoke-RestMethod 'http://127.0.0.1:8000/api/copilot/ask' -Method Post -ContentT
 1. Reuse ForecastRequest, SimulationRequest and the existing constraints. Persist the forecast, artist and performance IDs, plan settings, seed and schedule when saving named comparisons.
 2. Build schedule-editing controls over the existing plan fields, including fixed placements and per-artist availability.
 3. Preserve the same-cohort evaluation design and the distinction between unique attendees, daily attendance and simultaneous attendance.
+
+## Phase 07 · Keyless local research (now the optional LOCAL mode)
+
+> Superseded as the default by Phase 08 (Soundcharts + history + OpenAI). Kept for LOCAL mode; dependencies are in `backend/requirements-local.txt`.
+
+Artist research runs natively on Windows with no Docker, WSL, SearXNG or paid key. Pages are tried in this order: organizer source URLs, then Wikipedia articles linked from the artist's Wikidata item (found through MusicBrainz), then DDGS search (default backend `wikipedia`). Pages are downloaded with HTTPX under `data/site_policies.hackathon.json`, and their text is extracted with Trafilatura and BeautifulSoup. Qwen3.5-4B in LM Studio (`qwen3.5-4b` at `http://127.0.0.1:1234/v1`, thinking off) extracts facts per page. The validation rules in DATA_SOURCES.md decide what is stored. Soundcharts and MusicBrainz work as before.
+
+| Path | Responsibility |
+| --- | --- |
+| backend/providers/search.py | DDGS and optional SearXNG, backend allowlist, six-hour CAPTCHA cooldown stored in SQLite |
+| backend/providers/local_model.py | LM Studio client on loopback only, one call at a time, schema-constrained, records reasoning tokens |
+| backend/providers/web_research.py | Ordering of organizer, Wikidata and search pages, per-page extraction, evidence validation |
+| backend/providers/website.py | Approved-page download, robots, address pinning, Trafilatura, optional Playwright |
+| data/site_policies.hackathon.json | Policy template approving ro/en Wikipedia `/wiki` paths |
+| scripts/lmstudio_check.py · search_check.py · research_e2e.py | Model, search and end-to-end research checks |
+
+Verified on 2026-12-12 against live services:
+
+- **Model.** `lmstudio_check.py` got schema-valid output with 0 reasoning tokens in 14 s per page. Romanian "4.500 de spectatori" was matched, an unstated period became "Not stated in excerpt", and no listener count was invented.
+- **Soundcharts only** (public sandbox): Billie Eilish and Tones and I returned VERIFIED Spotify listener totals and country reach. RO is not among their top countries, so RO reach stayed unavailable.
+- **Local AI without keys or Soundcharts.** Subcarpați got genres from en.wikipedia (found by DDGS). Travis Scott got Wikipedia pages through Wikidata Q13605596 and an Astroworld appearance with an unavailable date, venue and country. No audience metric was found for either, so all audience metrics stayed unavailable.
+- **Organizer URLs with search off.** The ro.wikipedia Subcarpați article gave seven genres and two Timișoara appearances (country RO, date unavailable). The unapproved www.untold.com URL was rejected with a notice.
+- **Combined Soundcharts and local AI** (GB market): Soundcharts VERIFIED reach of 269,383 listeners for Tones and I reached the forecast, and Wikipedia added similar artists for Billie Eilish.
+- **Frontend.** Driven through Playwright, the Artist Intelligence page showed genres, appearances with "Date unavailable" and "Venue unavailable", the unavailable metrics, and source links labeled "organizer-supplied URL" or "found via".
+
+Known limits: the Soundcharts sandbox only allows the search term "billie eilish"; other sandbox artists must be researched by UUID. In our tests Wikipedia gave no audience numbers. A full research run takes 25 to 60 s per artist with local inference. The Copilot's 48-second turn budget may end before an uncached web-research call finishes.

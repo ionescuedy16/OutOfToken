@@ -1,0 +1,26 @@
+{
+  "market": {
+    "country": "RO",
+    "location": "Costinești",
+    "forecast_date": "2026-12-11",
+    "starts_on": "2027-07-09",
+    "ends_on": "2027-07-11",
+    "population": 360000
+  },
+  "lineups": [
+    {
+      "name": "Lineup A",
+      "artist_ids": [
+        "demo:neon-tide",
+        "demo:harbor-static"
+      ]
+    },
+    {
+      "name": "Lineup B",
+      "artist_ids": [
+        "demo:neon-tide",
+        "demo:neon-tide-band"
+      ]
+    }
+  ]
+}

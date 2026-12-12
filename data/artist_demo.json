@@ -1,0 +1,212 @@
+[
+  {
+    "candidate": {
+      "id": "demo:neon-tide",
+      "name": "Neon Tide",
+      "country": "RO",
+      "kind": "Group",
+      "disambiguation": "Fictional Romanian electronic duo",
+      "identifiers": {},
+      "source": {
+        "platform": "CROWDOS demo seed",
+        "label": "Synthetic artist fixture"
+      },
+      "status": "DEMO"
+    },
+    "genres": [
+      "electronic",
+      "melodic house"
+    ],
+    "similar_artists": [
+      "Harbor Static"
+    ],
+    "metrics": [
+      {
+        "metric": "platform_listeners",
+        "value": 235000,
+        "unit": "listeners",
+        "scope": "Worldwide (fictional platform)",
+        "excerpt": "Synthetic global listeners: 235,000."
+      },
+      {
+        "key": "geographic_audience_share",
+        "metric": "geographic_audience_share",
+        "value": 36,
+        "unit": "percent",
+        "scope": "streaming_listeners:RO",
+        "excerpt": "Synthetic streaming audience share for RO: 36%."
+      },
+      {
+        "key": "geographic_audience_share_GB",
+        "metric": "geographic_audience_share",
+        "value": 9,
+        "unit": "percent",
+        "scope": "streaming_listeners:GB",
+        "excerpt": "Synthetic streaming audience share for GB: 9%."
+      },
+      {
+        "key": "age_demographic_share_18-24",
+        "metric": "age_demographic_share",
+        "value": 44,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:18-24",
+        "excerpt": "Synthetic global streaming audience share aged 18-24: 44%."
+      },
+      {
+        "key": "age_demographic_share_25-34",
+        "metric": "age_demographic_share",
+        "value": 37,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:25-34",
+        "excerpt": "Synthetic global streaming audience share aged 25-34: 37%."
+      },
+      {
+        "key": "age_demographic_share_35-44",
+        "metric": "age_demographic_share",
+        "value": 11,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:35-44",
+        "excerpt": "Synthetic global streaming audience share aged 35-44: 11%."
+      }
+    ]
+  },
+  {
+    "candidate": {
+      "id": "demo:neon-tide-band",
+      "name": "Neon Tide",
+      "country": "GB",
+      "kind": "Group",
+      "disambiguation": "Fictional UK indie band",
+      "identifiers": {},
+      "source": {
+        "platform": "CROWDOS demo seed",
+        "label": "Synthetic artist fixture"
+      },
+      "status": "DEMO"
+    },
+    "genres": [
+      "indie rock"
+    ],
+    "similar_artists": [],
+    "metrics": [
+      {
+        "metric": "platform_listeners",
+        "value": 300000,
+        "unit": "listeners",
+        "scope": "Worldwide (fictional platform)",
+        "excerpt": "Synthetic global listeners: 300,000."
+      },
+      {
+        "key": "geographic_audience_share",
+        "metric": "geographic_audience_share",
+        "value": 19,
+        "unit": "percent",
+        "scope": "streaming_listeners:RO",
+        "excerpt": "Synthetic streaming audience share for RO: 19%."
+      },
+      {
+        "key": "geographic_audience_share_GB",
+        "metric": "geographic_audience_share",
+        "value": 43,
+        "unit": "percent",
+        "scope": "streaming_listeners:GB",
+        "excerpt": "Synthetic streaming audience share for GB: 43%."
+      },
+      {
+        "key": "age_demographic_share_18-24",
+        "metric": "age_demographic_share",
+        "value": 20,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:18-24",
+        "excerpt": "Synthetic global streaming audience share aged 18-24: 20%."
+      },
+      {
+        "key": "age_demographic_share_25-34",
+        "metric": "age_demographic_share",
+        "value": 30,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:25-34",
+        "excerpt": "Synthetic global streaming audience share aged 25-34: 30%."
+      },
+      {
+        "key": "age_demographic_share_35-44",
+        "metric": "age_demographic_share",
+        "value": 31,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:35-44",
+        "excerpt": "Synthetic global streaming audience share aged 35-44: 31%."
+      }
+    ]
+  },
+  {
+    "candidate": {
+      "id": "demo:harbor-static",
+      "name": "Harbor Static",
+      "country": "RO",
+      "kind": "Person",
+      "disambiguation": "Fictional Romanian DJ",
+      "identifiers": {},
+      "source": {
+        "platform": "CROWDOS demo seed",
+        "label": "Synthetic artist fixture"
+      },
+      "status": "DEMO"
+    },
+    "genres": [
+      "house",
+      "techno"
+    ],
+    "similar_artists": [
+      "Neon Tide"
+    ],
+    "metrics": [
+      {
+        "metric": "platform_listeners",
+        "value": 190000,
+        "unit": "listeners",
+        "scope": "Worldwide (fictional platform)",
+        "excerpt": "Synthetic global listeners: 190,000."
+      },
+      {
+        "key": "geographic_audience_share",
+        "metric": "geographic_audience_share",
+        "value": 35,
+        "unit": "percent",
+        "scope": "streaming_listeners:RO",
+        "excerpt": "Synthetic streaming audience share for RO: 35%."
+      },
+      {
+        "key": "geographic_audience_share_GB",
+        "metric": "geographic_audience_share",
+        "value": 8,
+        "unit": "percent",
+        "scope": "streaming_listeners:GB",
+        "excerpt": "Synthetic streaming audience share for GB: 8%."
+      },
+      {
+        "key": "age_demographic_share_18-24",
+        "metric": "age_demographic_share",
+        "value": 40,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:18-24",
+        "excerpt": "Synthetic global streaming audience share aged 18-24: 40%."
+      },
+      {
+        "key": "age_demographic_share_25-34",
+        "metric": "age_demographic_share",
+        "value": 38,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:25-34",
+        "excerpt": "Synthetic global streaming audience share aged 25-34: 38%."
+      },
+      {
+        "key": "age_demographic_share_35-44",
+        "metric": "age_demographic_share",
+        "value": 13,
+        "unit": "percent",
+        "scope": "streaming_listeners:WORLD:35-44",
+        "excerpt": "Synthetic global streaming audience share aged 35-44: 13%."
+      }
+    ]
+  }
+]

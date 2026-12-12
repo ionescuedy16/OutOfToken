@@ -1,0 +1,156 @@
+{
+  "id": "beach-festival-demo",
+  "name": "Beach, Please!–inspired demo",
+  "configuration_status": "DEMO",
+  "assumptions": [
+    "Fictional festival setup inspired by Beach, Please!",
+    "The three stage identities and initial capacities and positions are illustrative.",
+    "Ticket quantities are supplied demo inputs. Stage edits are user-provided; the overall setup remains a demo."
+  ],
+  "stages": [
+    {
+      "id": "main",
+      "name": "Main Stage",
+      "capacity": {
+        "value": 40000,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "people",
+        "status": "DEMO",
+        "uncertainty": null
+      },
+      "map_x": {
+        "value": 0.5,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "ratio",
+        "status": "DEMO",
+        "uncertainty": null
+      },
+      "map_y": {
+        "value": 0.24,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "ratio",
+        "status": "DEMO",
+        "uncertainty": null
+      }
+    },
+    {
+      "id": "beach",
+      "name": "Beach Stage",
+      "capacity": {
+        "value": 18000,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "people",
+        "status": "DEMO",
+        "uncertainty": null
+      },
+      "map_x": {
+        "value": 0.22,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "ratio",
+        "status": "DEMO",
+        "uncertainty": null
+      },
+      "map_y": {
+        "value": 0.65,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "ratio",
+        "status": "DEMO",
+        "uncertainty": null
+      }
+    },
+    {
+      "id": "afterhours",
+      "name": "Afterhours Stage",
+      "capacity": {
+        "value": 9000,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "people",
+        "status": "DEMO",
+        "uncertainty": null
+      },
+      "map_x": {
+        "value": 0.78,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "ratio",
+        "status": "DEMO",
+        "uncertainty": null
+      },
+      "map_y": {
+        "value": 0.68,
+        "source": {
+          "url": null,
+          "platform": "CROWDOS demo seed",
+          "label": "Team OutOfToken demo assumptions"
+        },
+        "timestamp": "2026-12-11T00:00:00Z",
+        "unit": "ratio",
+        "status": "DEMO",
+        "uncertainty": null
+      }
+    }
+  ],
+  "tickets_sold": {
+    "value": 30000,
+    "source": {
+      "url": null,
+      "platform": "CROWDOS demo seed",
+      "label": "Team OutOfToken demo assumptions"
+    },
+    "timestamp": "2026-12-11T00:00:00Z",
+    "unit": "tickets",
+    "status": "DEMO",
+    "uncertainty": null
+  },
+  "ticket_inventory": {
+    "value": 100000,
+    "source": {
+      "url": null,
+      "platform": "CROWDOS demo seed",
+      "label": "Team OutOfToken demo assumptions"
+    },
+    "timestamp": "2026-12-11T00:00:00Z",
+    "unit": "tickets",
+    "status": "DEMO",
+    "uncertainty": null
+  }
+}

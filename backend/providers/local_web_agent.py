@@ -170,9 +170,51 @@ class LocalAIWebResearcher:
         others = [b for b in blocks if not recent_re.search(b)]
         return sanitize_untrusted_text("\n".join(prioritized + others), limit)
 
+    def _wiki_search(self, query: str, lang: str = "en", limit: int = 3) -> list[dict]:
+        """Local zero-key Wikipedia API search for structured festival/artist articles."""
+        try:
+            raw = self.http.fetch(
+                "GET",
+                f"https://{lang}.wikipedia.org/w/api.php",
+                key=f"{lang}.wikipedia.org",
+                interval=0.15,
+                attempts=1,
+                timeout=6.0,
+                max_bytes=120_000,
+                params={
+                    "action": "query",
+                    "list": "search",
+                    "srsearch": query.strip()[:160],
+                    "srlimit": str(limit),
+                    "format": "json",
+                },
+                headers={"Accept": "application/json"},
+            )
+            data = json.loads(raw)
+        except (ProviderError, ValueError):
+            return []
+        hits = []
+        for item in (data.get("query") or {}).get("search") or []:
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            slug = title.replace(" ", "_")
+            url = f"https://{lang}.wikipedia.org/wiki/{slug}"
+            snippet_html = str(item.get("snippet") or "")
+            snippet = BeautifulSoup(snippet_html, "html.parser").get_text(" ", strip=True)
+            hits.append({
+                "url": url,
+                "title": sanitize_untrusted_text(f"{title} - Wikipedia ({lang.upper()})", 220),
+                "snippet": sanitize_untrusted_text(snippet, 500),
+                "via": f"local_wikipedia_{lang}",
+            })
+        return hits
+
     def web_search(self, query: str, *, country: str | None = None, refresh: bool = False) -> list[dict]:
-        # Always query the live web without caching so changing tours, news, and crowd data stay current.
-        # Prefer Firecrawl v2 /search when FIRECRAWL_API_KEY is configured; fall back to DuckDuckGo HTML.
+        # Always query the live web locally (zero external API keys required):
+        # 1. DuckDuckGo HTML search for live news/articles/festival coverage
+        # 2. Wikipedia API search (English + local language e.g. RO) for structured edition tables
+        # Optional Firecrawl v2 is only used if FIRECRAWL_API_KEY is explicitly configured.
         if self.firecrawl and self.firecrawl.api_key:
             try:
                 fc = self.firecrawl.search(
@@ -196,36 +238,49 @@ class LocalAIWebResearcher:
             except FirecrawlError:
                 pass
 
-        raw = self.http.fetch(
-            "POST",
-            "https://html.duckduckgo.com/html/",
-            key="html.duckduckgo.com",
-            interval=0.4,
-            attempts=2,
-            timeout=10.0,
-            max_bytes=500_000,
-            data={"q": query.strip()[:160]},
-            headers={"Accept": "text/html"},
-        )
-        soup = BeautifulSoup(raw.decode("utf-8", errors="ignore"), "html.parser")
         results = []
         seen = set()
-        for item in soup.select(".result")[:6]:
-            a = item.select_one(".result__a")
-            sn = item.select_one(".result__snippet")
-            if not a:
-                continue
-            url = _resolve_ddg_url(str(a.get("href") or ""))
-            if not url or url in seen:
-                continue
-            seen.add(url)
-            results.append({
-                "url": url,
-                "title": sanitize_untrusted_text(a.get_text(" ", strip=True), 220),
-                "snippet": sanitize_untrusted_text(sn.get_text(" ", strip=True) if sn else "", 500),
-                "via": "duckduckgo",
-            })
-        return results
+        try:
+            raw = self.http.fetch(
+                "POST",
+                "https://html.duckduckgo.com/html/",
+                key="html.duckduckgo.com",
+                interval=0.35,
+                attempts=2,
+                timeout=10.0,
+                max_bytes=500_000,
+                data={"q": query.strip()[:160]},
+                headers={"Accept": "text/html", "Accept-Language": "en-US,en;q=0.9,ro;q=0.8"},
+            )
+            soup = BeautifulSoup(raw.decode("utf-8", errors="ignore"), "html.parser")
+            for item in soup.select(".result")[:6]:
+                a = item.select_one(".result__a")
+                sn = item.select_one(".result__snippet")
+                if not a:
+                    continue
+                url = _resolve_ddg_url(str(a.get("href") or ""))
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                results.append({
+                    "url": url,
+                    "title": sanitize_untrusted_text(a.get_text(" ", strip=True), 220),
+                    "snippet": sanitize_untrusted_text(sn.get_text(" ", strip=True) if sn else "", 500),
+                    "via": "local_duckduckgo",
+                })
+        except ProviderError:
+            pass
+
+        # Supplement with local Wikipedia API search (English + festival country language when applicable)
+        wiki_langs = ["en"]
+        if country and country.upper() == "RO":
+            wiki_langs.append("ro")
+        for lang in wiki_langs:
+            for hit in self._wiki_search(query, lang=lang, limit=2):
+                if hit["url"] not in seen:
+                    seen.add(hit["url"])
+                    results.append(hit)
+        return results[:8]
 
     def read_webpage(self, url: str) -> str:
         if not _is_public_host(url):
@@ -236,7 +291,7 @@ class LocalAIWebResearcher:
                 md = str(scraped.get("markdown") or "").strip()
                 if md:
                     blocks = [" ".join(line.split()) for line in md.splitlines() if len(line.strip()) >= 25]
-                    return self._prioritize_blocks(blocks, 6500) if blocks else sanitize_untrusted_text(md, 6500)
+                    return self._prioritize_blocks(blocks, 7500) if blocks else sanitize_untrusted_text(md, 7500)
             except FirecrawlError:
                 pass
         try:
@@ -246,26 +301,73 @@ class LocalAIWebResearcher:
                 key=urlsplit(url).hostname or "web",
                 interval=0.2,
                 attempts=1,
-                timeout=8.0,
-                max_bytes=450_000,
-                headers={"Accept": "text/html,application/xhtml+xml"},
+                timeout=10.0,
+                max_bytes=650_000,
+                headers={
+                    "Accept": "text/html,application/xhtml+xml",
+                    "Accept-Language": "en-US,en;q=0.9,ro;q=0.8",
+                },
             )
         except ProviderError as err:
             return f"Could not fetch page: {err}"
         soup = BeautifulSoup(raw.decode("utf-8", errors="ignore"), "html.parser")
+
+        blocks: list[str] = []
+        # 1. Extract structured JSON-LD event/article metadata before removing <script> tags
+        for script in soup.find_all("script", attrs={"type": "application/ld+json"})[:4]:
+            raw_ld = (script.string or "").strip()
+            if not raw_ld:
+                continue
+            try:
+                ld = json.loads(raw_ld)
+            except ValueError:
+                continue
+            items = ld if isinstance(ld, list) else [ld]
+            for obj in items:
+                if not isinstance(obj, dict):
+                    continue
+                ld_type = str(obj.get("@type") or "")
+                if any(k in ld_type for k in ("Event", "Festival", "Article", "NewsArticle")):
+                    summary = " | ".join(
+                        f"{k}: {obj.get(k)}"
+                        for k in ("name", "headline", "startDate", "endDate", "datePublished", "description")
+                        if obj.get(k)
+                    )
+                    if len(summary) >= 25:
+                        blocks.append(f"[Structured] {summary[:600]}")
+
         for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "aside"]):
             tag.decompose()
-        # Extract paragraph-level blocks and prioritize recent years (2024-2026) and attendance mentions
-        # so chronological pages (like Wikipedia) don't truncate recent editions behind 2022/2023 history.
-        blocks = [
-            " ".join(el.get_text(" ", strip=True).split())
-            for el in soup.find_all(["p", "li", "h2", "h3"])
-        ]
-        blocks = [b for b in blocks if len(b) >= 25]
-        if not blocks:
+
+        # 2. Extract HTML table rows (critical for Wikipedia festival edition & attendance tables)
+        for table in soup.find_all("table")[:6]:
+            for tr in table.find_all("tr")[:30]:
+                cells = [" ".join(td.get_text(" ", strip=True).split()) for td in tr.find_all(["th", "td"])]
+                cells = [c for c in cells if c]
+                if len(cells) >= 2:
+                    row_line = " | ".join(cells)
+                    if len(row_line) >= 20:
+                        blocks.append(f"[Table] {row_line}")
+
+        # 3. Prefer <main> or <article> content when available
+        root = soup.find("article") or soup.find("main") or soup
+        for el in root.find_all(["h1", "h2", "h3", "p", "li"]):
+            txt = " ".join(el.get_text(" ", strip=True).split())
+            if len(txt) >= 25:
+                blocks.append(txt)
+
+        # Deduplicate while preserving order
+        seen_lines: set[str] = set()
+        unique_blocks: list[str] = []
+        for b in blocks:
+            if b not in seen_lines:
+                seen_lines.add(b)
+                unique_blocks.append(b)
+
+        if not unique_blocks:
             text = " ".join(soup.get_text(" ", strip=True).split())
-            return sanitize_untrusted_text(text, 6500)
-        return self._prioritize_blocks(blocks, 6500)
+            return sanitize_untrusted_text(text, 7500)
+        return self._prioritize_blocks(unique_blocks, 7500)
 
     def _call_responses(self, instructions: str, items: list | str, *, with_tools: bool = True) -> dict:
         payload = {

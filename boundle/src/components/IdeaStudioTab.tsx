@@ -317,7 +317,7 @@ export function IdeaStudioTab({
           {/* Structured dark metadata rows (matching featured card in reference) */}
           <div className="mt-4 space-y-2 border-t border-white/10 pt-3.5 text-[12px] text-zinc-300">
             <div className="flex items-center gap-2">
-              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
               <span className="truncate">{roi.estimatedLift}</span>
             </div>
             <div className="flex items-center gap-2">
@@ -564,11 +564,11 @@ export function IdeaStudioTab({
             {shortTitleFromIdea(idea.text)}
           </h3>
           {isRejected ? (
-            <XCircle className="h-4 w-4 shrink-0 text-red-700" aria-label="Rejected" />
+            <XCircle className="h-4 w-4 shrink-0 text-[#7A7973]" aria-label="Rejected" />
           ) : idea.status === 'bundled' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-label="Bundled" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#141414]" aria-label="Bundled" />
           ) : (
-            <Clock className="h-4 w-4 shrink-0 text-amber-700" aria-label="Pending" />
+            <Clock className="h-4 w-4 shrink-0 text-[#7A7973]" aria-label="Pending" />
           )}
         </div>
 

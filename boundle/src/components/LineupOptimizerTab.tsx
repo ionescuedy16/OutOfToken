@@ -334,7 +334,7 @@ export function LineupOptimizerTab({
                   </span>
                   {it.result && (
                     <CheckCircle2
-                      className={`h-3 w-3 ${active ? 'text-emerald-300' : 'text-emerald-600'}`}
+                      className={`h-3 w-3 ${active ? 'text-white' : 'text-[#141414]'}`}
                     />
                   )}
                 </button>

@@ -14,9 +14,13 @@ import {
   Sparkles,
   Globe,
   Lock,
+  LogOut,
+  Shield,
 } from 'lucide-react';
-import type { MobileBundle, MobileIdeaRun, MobileWorkspace, MonitorEvent } from './types';
+import type { MobileAccount, MobileBundle, MobileIdeaRun, MobileWorkspace, MonitorEvent } from './types';
 import { createInitialWorkspaces } from './data';
+import { fetchCurrentMobileUser, logoutMobileAccount } from './auth';
+import { MobileAuthScreen } from './components/MobileAuthScreen';
 import {
   ACTION_LABELS,
   evaluateIdeaMobile,
@@ -65,6 +69,12 @@ function makeEvent(step: MonitorEvent['step'], label: string, detail: string): M
 }
 
 export function App() {
+  const [currentUser, setCurrentUser] = useState<MobileAccount | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const initialInviteCode = useRef<string>(
+    new URLSearchParams(window.location.search).get('invite')?.trim() ?? ''
+  );
+
   const [workspaces, setWorkspaces] = useState<MobileWorkspace[]>(loadWorkspaces);
   const [activeWsId, setActiveWsId] = useState<string>(() => loadWorkspaces()[0].id);
   const [runs, setRuns] = useState<MobileIdeaRun[]>(loadRuns);
@@ -76,6 +86,26 @@ export function App() {
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [highlightedBundleId, setHighlightedBundleId] = useState<string | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchCurrentMobileUser()
+      .then((user) => {
+        if (!cancelled) setCurrentUser(user);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    await logoutMobileAccount();
+    setCurrentUser(null);
+    setDeptFilter('all');
+  };
 
   const workspace = workspaces.find((w) => w.id === activeWsId) ?? workspaces[0];
   const latestRun = runs.find((r) => r.workspaceId === workspace.id) ?? runs[0] ?? null;
@@ -473,14 +503,50 @@ export function App() {
     }));
   };
 
-  const sortedBundles = [...workspace.bundles]
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F6F5EF] text-[#141414]">
+        <div className="flex items-center gap-2 text-xs font-medium text-[#52524E]">
+          <LoaderCircle className="h-4 w-4 animate-spin" />
+          <span>Se încarcă sesiunea Boundle GO…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <MobileAuthScreen
+        initialInviteCode={initialInviteCode.current}
+        onAuthenticated={(account) => {
+          setCurrentUser(account);
+          setDeptFilter('all');
+          if (initialInviteCode.current) {
+            initialInviteCode.current = '';
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }}
+      />
+    );
+  }
+
+  const isDeptAdmin = currentUser.role === 'departmentAdmin';
+  const visibleDepartments = isDeptAdmin && currentUser.department
+    ? Array.from(new Set([currentUser.department, 'Other']))
+    : workspace.departments;
+
+  const scopedBundles = isDeptAdmin
+    ? workspace.bundles.filter((b) => visibleDepartments.includes(b.department))
+    : workspace.bundles;
+
+  const sortedBundles = [...scopedBundles]
     .filter((b) =>
       bundleFilter === 'all' ? true : bundleFilter === 'public' ? b.isPublic : !b.isPublic
     )
     .filter((b) => (deptFilter === 'all' ? true : b.department === deptFilter))
     .sort((a, b) => b.score - a.score);
-  const draftCount = workspace.bundles.filter((b) => !b.isPublic).length;
-  const publicCount = workspace.bundles.filter((b) => b.isPublic).length;
+  const draftCount = scopedBundles.filter((b) => !b.isPublic).length;
+  const publicCount = scopedBundles.filter((b) => b.isPublic).length;
 
   return (
     <div className="min-h-screen bg-[#EFECE5] sm:py-4">
@@ -497,35 +563,77 @@ export function App() {
               />
             </div>
 
-            {/* Top-Right Compact Live Monitor Button */}
-            <button
-              type="button"
-              onClick={() => setMonitorOpen(true)}
-              aria-label="Deschide Monitorul în timp real"
-              className="relative inline-flex items-center gap-1.5 rounded-full border border-[#DFDED7] bg-white px-3 py-1.5 text-xs font-semibold text-[#141414] shadow-2xs transition hover:border-[#141414] active:scale-[0.98]"
-            >
-              <span className="relative flex h-2 w-2">
-                {hasActiveRun && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-                )}
-                <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    hasActiveRun
-                      ? 'bg-emerald-600'
-                      : runs.length > 0
-                        ? 'bg-[#141414]'
-                        : 'bg-[#B5B4AC]'
-                  }`}
-                />
-              </span>
-              <Activity className="h-3.5 w-3.5" />
-              <span>Monitor</span>
-              {runs.length > 0 && (
-                <span className="rounded-full bg-[#F4F3EE] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[#141414]">
-                  {runs.length}
+            <div className="flex items-center gap-1.5">
+              {/* Top-Right Compact Live Monitor Button */}
+              <button
+                type="button"
+                onClick={() => setMonitorOpen(true)}
+                aria-label="Deschide Monitorul în timp real"
+                className="relative inline-flex items-center gap-1.5 rounded-full border border-[#DFDED7] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141414] shadow-2xs transition hover:border-[#141414] active:scale-[0.98]"
+              >
+                <span className="relative flex h-2 w-2">
+                  {hasActiveRun && (
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      hasActiveRun
+                        ? 'bg-emerald-600'
+                        : runs.length > 0
+                          ? 'bg-[#141414]'
+                          : 'bg-[#B5B4AC]'
+                    }`}
+                  />
                 </span>
+                <Activity className="h-3.5 w-3.5" />
+                <span>Monitor</span>
+                {runs.length > 0 && (
+                  <span className="rounded-full bg-[#F4F3EE] px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[#141414]">
+                    {runs.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                title={`Sign out (${currentUser.name})`}
+                aria-label="Sign out"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#DFDED7] bg-white text-[#52524E] transition hover:border-[#141414] hover:text-[#141414]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Synced Account Strip */}
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#E7E6E0] bg-white/80 px-2.5 py-1.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${
+                  currentUser.role === 'admin'
+                    ? 'bg-[#141414] text-white'
+                    : 'bg-[#F4F3EE] text-[#141414]'
+                }`}
+              >
+                {currentUser.initials}
+              </span>
+              <span className="truncate text-xs font-semibold text-[#141414]">
+                {currentUser.name}
+              </span>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#F4F3EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#52524E]">
+              {currentUser.role === 'admin' ? (
+                'Admin'
+              ) : currentUser.role === 'departmentAdmin' ? (
+                <>
+                  <Shield className="h-3 w-3" />
+                  {currentUser.department}
+                </>
+              ) : (
+                'Membru'
               )}
-            </button>
+            </span>
           </div>
 
           {/* Horizontal Workspace Switcher Pills */}
@@ -634,11 +742,11 @@ export function App() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11.5px] font-semibold">
                 {latestRun?.active ? (
-                  <LoaderCircle className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin text-white" />
                 ) : latestRun?.gateVerdict === 'needs_input' ? (
-                  <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
+                  <ShieldAlert className="h-3.5 w-3.5 text-[#52524E]" />
                 ) : latestRun ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#141414]" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-[#8A8983]" />
                 )}
@@ -739,7 +847,7 @@ export function App() {
               >
                 Toate dep.
               </button>
-              {workspace.departments.map((dept) => (
+              {visibleDepartments.map((dept) => (
                 <button
                   key={dept}
                   type="button"
@@ -758,7 +866,7 @@ export function App() {
             <div className="flex items-center gap-1 rounded-xl border border-[#E7E6E0] bg-[#F6F5EF] p-1">
               {(
                 [
-                  ['all', `Toate (${workspace.bundles.length})`],
+                  ['all', `Toate (${scopedBundles.length})`],
                   ['draft', `Draft (${draftCount})`],
                   ['public', `Public (${publicCount})`],
                 ] as const

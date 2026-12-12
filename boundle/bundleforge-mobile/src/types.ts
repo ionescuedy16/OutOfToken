@@ -1,5 +1,18 @@
 export type VoteState = -1 | 0 | 1;
 
+export type MobileUserRole = 'admin' | 'departmentAdmin' | 'member';
+
+export interface MobileAccount {
+  id: string;
+  name: string;
+  email: string;
+  initials: string;
+  role: MobileUserRole;
+  department?: string;
+  createdAt: string;
+  invitedBy?: string;
+}
+
 export type ActionType = 'merge_existing' | 'create_bundle' | 'pending' | 'rejected';
 export type GateVerdict = ActionType | 'duplicate' | 'needs_input';
 

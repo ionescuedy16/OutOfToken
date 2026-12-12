@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
-  Crown,
   KeyRound,
   Loader2,
   Lock,
@@ -31,7 +30,7 @@ const DEMO_ACCOUNTS = [
     detail: 'All departments & roles',
     email: 'admin@boundle.io',
     password: 'admin123',
-    icon: Crown,
+    icon: Shield,
   },
   {
     label: 'Dept Admin · Marketing',

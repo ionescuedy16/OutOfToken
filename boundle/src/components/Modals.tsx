@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   Loader2,
   Users,
-  Crown,
   Copy,
   Check,
   Ticket,
@@ -780,9 +779,6 @@ export function ManageUsersModal({
               <span className="truncate text-[13px] font-semibold text-[#141414]">
                 {acc.name}
               </span>
-              {acc.role === 'admin' && (
-                <Crown className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-              )}
               {isSelf && (
                 <span className="rounded bg-[#141414] px-1.5 py-0.5 text-[10px] font-semibold text-white">
                   You

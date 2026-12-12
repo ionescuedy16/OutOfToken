@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/data.ts","./src/main.tsx","./src/pipeline.ts","./src/types.ts","./src/components/monitorsheet.tsx"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/auth.ts","./src/data.ts","./src/main.tsx","./src/pipeline.ts","./src/types.ts","./src/components/mobileauthscreen.tsx","./src/components/monitorsheet.tsx"],"version":"5.9.3"}

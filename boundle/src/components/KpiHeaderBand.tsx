@@ -4,7 +4,6 @@ import {
   ArrowUpDown,
   Plus,
   Menu,
-  Crown,
 } from 'lucide-react';
 import type { DemoUser, Workspace } from '../types';
 
@@ -115,7 +114,6 @@ export function KpiHeaderBand({
             </span>
             <span className="max-w-[160px] truncate">{activeUser.name}</span>
             <span className="hidden items-center gap-1 rounded-md bg-[#F4F3EE] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#52524E] sm:inline-flex">
-              {activeUser.role === 'admin' && <Crown className="h-2.5 w-2.5 text-amber-600" />}
               {userRoleTag}
             </span>
           </button>

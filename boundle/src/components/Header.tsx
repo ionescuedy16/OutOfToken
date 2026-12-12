@@ -15,8 +15,6 @@ import {
   Calendar,
   BarChart3,
   LogOut,
-  Crown,
-  Shield,
   Users,
 } from 'lucide-react';
 import type { Account, AIMode, PremiumFeatureKey, Workspace } from '../types';
@@ -410,11 +408,6 @@ export function Sidebar({
                   <span className="truncate text-[12.5px] font-semibold text-[#141414]">
                     {activeUser.name}
                   </span>
-                  {isAdmin ? (
-                    <Crown className="h-3 w-3 shrink-0 text-amber-600" />
-                  ) : isDeptAdmin ? (
-                    <Shield className="h-3 w-3 shrink-0 text-[#52524E]" />
-                  ) : null}
                 </div>
                 <div className="truncate text-[10.5px] text-[#7A7973]">
                   {isAdmin

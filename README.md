@@ -1,54 +1,75 @@
-# CROWDOS
+# OutOfToken — Boundle, Boundle GO & CROWDOS Festival Intelligence
 
-**Experience your festival before it happens.**  
-Team OutOfToken · Hackathon release
+**Team OutOfToken · Hackathon Release**
 
-CROWDOS combines artist evidence, audience affinity, ticket forecasts, constrained scheduling, a crowd digital twin, and a planning copilot. The bundled offline demo uses fictional artists, a fictional festival market, and deterministic model outputs.
+This repository combines two integrated platforms:
+1. **[Boundle & Boundle GO](boundle/README.md)** (`boundle/`) — AI-powered Idea-to-Bundle platform (Desktop + Mobile) with real invite-only accounts, department RBAC (plus a shared `Other` department), live local LLM switching (**Gemma 4** / **Qwen 3.5** via LM Studio), **Idea Graph & Deep Research**, Admin **Statistici**, and deterministic governance powered by **[CanvasGate Studio](https://github.com/erikconst/CanvasGate)**.
+2. **CROWDOS Festival Intelligence Backend** (`backend/`, `data/`) — Multi-provider **Artist Research** (**Soundcharts**, **OpenAI Web Research**, **Local Researcher DDGS + LM Studio**, **MusicBrainz**, **Romanian Festival Archive**) and **Pareto Lineup Optimizer**, integrated natively into Boundle as **`(plus)`** modules on the **Beach, Please! / Global Stage** workspace.
 
-## Start the offline demo
+---
 
-Use Python 3.11+ and Node 22.12+. Install dependencies before going offline. Run the commands from the project root.
+## Repository Layout
 
-**Terminal 1**
+| Path | Description |
+| --- | --- |
+| `boundle/` | **Boundle** Desktop app (React + TypeScript + Vite), auth server (`server/auth.ts`), shared sync (`server/sharedState.ts`), Deep Research (`server/deepResearch.ts`), and **CanvasGate** workflows (`canvasgate-bundleforge/`) |
+| `boundle/bundleforge-mobile/` | **Boundle GO** standalone mobile companion app (synced live with desktop accounts, ideas, votes & Monitor) |
+| `backend/` | FastAPI backend (`:8000`) for **Artist Research `(plus)`**, **Lineup Optimizer `(plus)`**, and festival simulation |
+| `data/` | Festival historical datasets and site policies (`site_policies.hackathon.json`) |
 
+---
+
+## Quick Start
+
+### 1. Start Boundle (Desktop — `http://localhost:5173`)
+```powershell
+cd boundle
+npm install
+npm run dev
+```
+
+### 2. Start Boundle GO (Mobile — `http://localhost:5174`)
+```powershell
+cd boundle/bundleforge-mobile
+npm install
+npm run dev
+```
+
+### 3. Start Artist Research & Lineup Optimizer Backend (`http://127.0.0.1:8000`)
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
-$env:CROWDOS_OFFLINE = '1'
+.\.venv\Scripts\pip.exe install -r backend/requirements-local.txt
+$env:CROWDOS_SITE_POLICIES = "data/site_policies.hackathon.json"
+$env:CROWDOS_RESEARCH_MODE = "local"
+$env:CROWDOS_LMSTUDIO_URL = "http://127.0.0.1:1234/v1"
+$env:CROWDOS_LMSTUDIO_MODEL = "google/gemma-4-e4b"
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-**Terminal 2**
+> **Note:** Never commit API keys into the repository. Configure optional `OPENAI_API_KEY`, `SOUNDCHARTS_APP_ID`, and `SOUNDCHARTS_API_KEY` via environment variables when running in `hybrid` mode.
+
+---
+
+## Demo Accounts (Synced across Desktop & Mobile)
+
+- **Admin:** `admin@boundle.io` / `admin123`
+- **Dept Admin · Marketing:** `marketing@boundle.io` / `dept123`
+- **Dept Admin · Product & Tech:** `product@boundle.io` / `dept123`
+- **Member:** `maria@boundle.io` / `member123`
+
+---
+
+## Verification
 
 ```powershell
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run dev
+# Boundle Desktop build & auth tests
+cd boundle
+npm run build
+npm test
+
+# Boundle GO Mobile build
+cd bundleforge-mobile
+npm run build
 ```
 
-Open [CROWDOS](http://localhost:5173). After installation, run only the server commands and set the offline flag in the backend terminal. The demo requires no API keys. For authorized provider access, turn offline mode off and configure the backend process using [.env.example](.env.example). Keep credentials out of the frontend environment.
-
-## Walk through the demo
-
-Open **Overview → Create demo festival**, name the festival, and create the seeded workspace. Search for **Neon Tide**, then choose the fictional Romanian electronic duo. Use **Ticket Forecast → Compare lineups**, **Lineup Optimizer → Regenerate schedule**, and **Crowd Simulation → Play**. Open **AI Copilot** for a grounded brief. [Four-minute demo script](DEMO_SCRIPT.md)
-
-## Verify
-
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s backend/tests -v
-npm.cmd --prefix frontend test
-npm.cmd --prefix frontend run build
-.\.venv\Scripts\python.exe scripts/qa_smoke.py
-.\.venv\Scripts\python.exe scripts/qa_smoke.py --without-key
-```
-
-The smoke test starts its own loopback services and uses a temporary festival and research database. [Final QA report](QA_REPORT.md)
-
-## Known limitations
-
-- The release has one local festival workspace. Creating a demo replaces its venue settings and preserves research and historical imports. Scenario drafts live in the current browser session.
-- Demo observations are synthetic. Ticket forecasts are heuristic, and the low/base/high scenarios are sensitivity cases. The crowd simulator supports schedule comparison only and has no physical crowd-safety validation.
-- Live provider access depends on networking, credentials, and source permission. The offline Copilot uses deterministic tool routing. Soundcharts remains a deferred licensed integration.
-- The local API is designed for a trusted demo. Authentication and multi-user hosting are unfinished.
-- Final browser interaction verification remains open. See the QA report for the exact coverage and blocker.
-
-[Project state](PROJECT_STATE.md) · [Data sources](DATA_SOURCES.md) · [Model assumptions](MODEL_ASSUMPTIONS.md)
+See the full platform documentation in **[boundle/README.md](boundle/README.md)**.

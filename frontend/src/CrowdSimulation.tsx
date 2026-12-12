@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import { initialPlayback, playback } from "./playback";
 import type { FormEvent } from "react";
 import { count } from "./TicketForecast";
 import type { ForecastInput } from "./TicketForecast";
+import { VenueMap3D } from "./VenueMap3D";
 
-interface Zone {
+export interface Zone {
   id: string;
   name: string;
   kind: "stage" | "entrance" | "food" | "rest" | "toilets";
@@ -25,7 +26,7 @@ interface Slot {
   fixed: boolean;
 }
 
-interface CrowdFrame {
+export interface CrowdFrame {
   day: number;
   minute: number;
   zone_population: Record<string, number>;
@@ -72,80 +73,6 @@ const decimal = new Intl.NumberFormat("en", {maximumFractionDigits:2});
 const clock = (minute:number) => `${String(Math.floor(minute/60)%24).padStart(2,"0")}:${String(Math.floor(minute%60)).padStart(2,"0")}${minute>=1440?" +1d":""}`;
 export type RunSimulation = (index:number, crowd:{agent_count:number;seed:number}, plan?:unknown) => void;
 
-function CanvasMap({ data, frames, minute, heat, mode }: {data:Comparison; frames:CrowdFrame[]; minute:number;heat:boolean;mode:"original"|"optimized"}) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(()=>{
-    const canvas=ref.current, ctx=canvas?.getContext("2d");
-    if(!canvas||!ctx||!frames.length)return;
-    const W=canvas.width,H=canvas.height;
-    const index=Math.max(0,frames.findLastIndex(f=>f.minute<=minute));
-    const a=frames[index], b=frames[Math.min(index+1,frames.length-1)];
-    const mix=b.minute===a.minute?0:Math.min(1,(minute-a.minute)/(b.minute-a.minute));
-    const project=(x:number,y:number)=>[125+660*x+100*(1-y),85+400*y+32*x] as const;
-    const zones=new Map(data.zones.map(z=>[z.id,z]));
-    const artists=new Map(data[mode].schedule.map(s=>[s.performance_id,s.artist_name]));
-    const next=new Map(b.points.map(p=>[p.id,p]));
-    ctx.fillStyle="#091524";ctx.fillRect(0,0,W,H);
-    ctx.strokeStyle="#162b40";ctx.lineWidth=1;
-    for(let i=0;i<=12;i++){
-      const n=i/12;
-      for(const line of [[project(0,n),project(1,n)],[project(n,0),project(n,1)]]){
-        ctx.beginPath();ctx.moveTo(...line[0]);ctx.lineTo(...line[1]);ctx.stroke();
-      }
-    }
-    for(const path of data.paths){
-      const start=zones.get(path.start_zone),end=zones.get(path.end_zone);
-      if(!start||!end)continue;
-      ctx.strokeStyle="#31586a";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(...project(start.x,start.y));ctx.lineTo(...project(end.x,end.y));ctx.stroke();
-    }
-    for(const zone of data.zones){
-      const [x,y]=project(zone.x,zone.y);const pop=a.zone_population[zone.id]??0;
-      const ratio=zone.modeled_capacity?pop/zone.modeled_capacity:0;
-      if(heat && pop>0){
-        const radius=30+Math.min(88,Math.sqrt(pop)*.6);
-        const glow=ctx.createRadialGradient(x,y,0,x,y,radius);
-        glow.addColorStop(0,ratio>1?"#ff976b9a":"#7d5cff98");glow.addColorStop(1,"#7d5cff00");
-        ctx.fillStyle=glow;ctx.fillRect(x-radius,y-radius,2*radius,2*radius);
-      }
-    }
-    ctx.fillStyle="#74f2e7";
-    const onEdge = (p:{x:number;y:number}, q:{x:number;y:number}, s:Zone, t:Zone) => {
-      const dx=t.x-s.x,dy=t.y-s.y,len=dx*dx+dy*dy;
-      if(len<1e-10)return false;
-      return [p,q].every(v=>{
-        const f=((v.x-s.x)*dx+(v.y-s.y)*dy)/len;
-        return f>=-.001&&f<=1.001&&Math.hypot(s.x+f*dx-v.x,s.y+f*dy-v.y)<.001;
-      });
-    };
-    for(const p of a.points){
-      const q=next.get(p.id);
-      const sameEdge=q&&(p.moving||q.moving)&&data.paths.some(edge=>{
-        const s=zones.get(edge.start_zone),t=zones.get(edge.end_zone);
-        return s&&t&&onEdge(p,q,s,t);
-      });
-      const [x,y]=project(q&&sameEdge?p.x+(q.x-p.x)*mix:p.x,q&&sameEdge?p.y+(q.y-p.y)*mix:p.y);
-      ctx.beginPath();ctx.arc(x,y,p.moving?3:2,0,Math.PI*2);ctx.fill();
-    }
-    for(const z of [...data.zones].sort((a,b)=>a.y-b.y)){
-      const [x,y]=project(z.x,z.y);const live=artists.get(a.active_performances[z.id]);const stage=z.kind==="stage";
-      const pop=a.zone_population[z.id]??0;const ratio=z.modeled_capacity?pop/z.modeled_capacity:0;
-      if(stage){
-        ctx.fillStyle="#203649";ctx.fillRect(x-25,y-22,50,24);
-        ctx.fillStyle="#102535";ctx.beginPath();ctx.moveTo(x-25,y-22);ctx.lineTo(x-13,y-36);ctx.lineTo(x+37,y-36);ctx.lineTo(x+25,y-22);ctx.closePath();ctx.fill();
-        ctx.strokeStyle=live?"#69f1e4":"#618899";ctx.lineWidth=2;ctx.strokeRect(x-25,y-22,50,24);
-        ctx.fillStyle="#344457";ctx.fillRect(x-25,y+7,50,3);
-        ctx.fillStyle=ratio>1?"#ffad88":"#65eddc";ctx.fillRect(x-25,y+7,50*Math.min(1,ratio),3);
-      }else{
-        ctx.fillStyle="#172f43";ctx.fillRect(x-10,y-10,20,20);
-        ctx.strokeStyle="#879cbf";ctx.strokeRect(x-10,y-10,20,20);
-      }
-      ctx.textAlign="center";ctx.font="600 15px system-ui";ctx.fillStyle="#eaf7ff";ctx.fillText(z.name,x,y+(stage?30:30));
-      ctx.font="13px system-ui";ctx.fillStyle=live?"#71eadf":"#b3c9df";ctx.fillText(live??count.format(pop),x,y+49,175);
-    }
-  },[data,frames,minute,heat,mode]);
-  return <canvas ref={ref} width={1000} height={590} className="venue-map" role="img" aria-label="Festival digital twin with live artist names and sampled backend agent positions"/>;
-}
-
 export function DigitalTwin({ data, preview=false }: {data:Comparison;preview?:boolean}) {
   const [{mode,day,playing,position,speed,heat},dispatch]=useReducer(playback,initialPlayback);
   const frames=useMemo(()=>data[mode].frames.filter(f=>f.day===day),[data,mode,day]);
@@ -167,7 +94,7 @@ export function DigitalTwin({ data, preview=false }: {data:Comparison;preview?:b
   const daily=data[mode].metrics.daily.find(d=>d.day===day);
   return <section className="panel twin"><div className="panel-head"><h2>{preview?"Simulation preview":"Festival digital twin"}</h2><span className="clock">{clock(minute)}</span></div>
     {!preview&&<p className="muted">Illustrative crowd model · {data.lineup} · {data.status}</p>}
-    <CanvasMap data={data} frames={frames} minute={minute} heat={heat} mode={mode}/>
+    <VenueMap3D data={data} frames={frames} minute={minute} heat={heat} mode={mode} preview={preview}/>
     {frame&&<div className="twin-stats"><span><strong>{count.format(frame.onsite)}</strong> on site</span><span><strong>{count.format(frame.on_paths)}</strong> walking</span><span><strong>{count.format(daily?.attendance??0)}</strong> daily attendance</span></div>}
     {!preview&&<><div className="toolbar">
       <button className="primary" onClick={()=>dispatch({type:"toggle",start,end:last})}>{playing?"Pause":"Play"}</button>

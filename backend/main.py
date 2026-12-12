@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from backend.copilot_routes import build_copilot_router
 from backend.forecast_routes import build_forecast_router
+from backend.mcp_routes import build_mcp_router
 from backend.models.contracts import DemoFestivalCreate, FestivalConfiguration, StageUpdate, TicketInventoryUpdate
 from backend.research_routes import build_research_router
 from backend.providers.copilot_responses import build_copilot_model
@@ -14,6 +15,7 @@ from backend.services.artist_research import ArtistResearchService, build_artist
 from backend.services.copilot import CopilotService
 from backend.services.festival_state import ROOT, FestivalStore
 from backend.services.forecast_service import ForecastService
+from backend.services.mcp_service import MCPService
 from backend.services.research_store import ResearchStore
 from backend.services.simulation_service import SimulationService
 from backend.simulation_routes import build_simulation_router
@@ -40,9 +42,12 @@ def create_app(
     app.include_router(build_forecast_router(forecasts))
     simulation = SimulationService(store, forecasts)
     app.include_router(build_simulation_router(simulation))
-    app.include_router(build_copilot_router(CopilotService(
+    copilot_service = CopilotService(
         forecasts, simulation, copilot_model if copilot_model is not None else build_copilot_model(),
-    )))
+    )
+    app.include_router(build_copilot_router(copilot_service))
+    mcp_service = MCPService(store, forecasts, simulation, copilot_service)
+    app.include_router(build_mcp_router(mcp_service))
 
     @app.get("/api/health")
     def health() -> HealthResponse:

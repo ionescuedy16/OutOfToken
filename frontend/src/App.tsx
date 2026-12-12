@@ -15,7 +15,7 @@ const pages = [
   ["overview","Overview",LayoutDashboard],["artists","Artist Intelligence",AudioLines],["audience","Audience Graph",Network],
   ["ticket-forecast","Ticket Forecast",Ticket],["optimizer","Lineup Optimizer",CalendarRange],["simulation","Crowd Simulation",Waves],
   ["sources","Data Sources",BookOpen],
-  ["copilot","AI Copilot",Radar],
+  ["copilot","AI MCP",Radar],
 ] as const;
 type Page = typeof pages[number][0];
 const readPage = ():Page => pages.find(([id])=>id===location.hash.slice(1))?.[0]??"overview";
@@ -62,15 +62,15 @@ function Audience({result}:{result:ForecastComparison|null}){
   const points=artists.map((a,i)=>({id:a.id,x:360+235*Math.cos(-Math.PI/2+i*2*Math.PI/artists.length),y:190+125*Math.sin(-Math.PI/2+i*2*Math.PI/artists.length)}));
   return <div className="stack"><section className="panel"><h2>Artist affinity heatmap</h2><p className="muted">Similarity scores from 0 to 1. Confidence describes evidence quality. These scores represent modeled similarity.</p>
     <div className="table-scroll"><table className="affinity"><thead><tr><th>Artist</th>{artists.map(a=><th key={a.id} title={a.context??undefined}>{a.name}</th>)}</tr></thead><tbody>
-      {matrix.map((row,i)=><tr key={artists[i].id}><th>{artists[i].name}<small>{artists[i].context}</small></th>{row.map((cell,j)=><td key={artists[j].id} title={`Evidence confidence ${pct.format(cell.confidence)}`} style={cell.score==null?undefined:{background:`rgba(102,95,238,${.16+.63*cell.score})`}}>{cell.score?.toFixed(2)??"N/A"}</td>)}</tr>)}
+      {matrix.map((row,i)=><tr key={artists[i].id}><th>{artists[i].name}<small>{artists[i].context}</small></th>{row.map((cell,j)=><td key={artists[j].id} title={`Evidence confidence ${pct.format(cell.confidence)}`} style={cell.score==null?undefined:{background:`rgba(31,74,66,${.08+.42*cell.score})`}}>{cell.score?.toFixed(2)??"N/A"}</td>)}</tr>)}
     </tbody></table></div></section>
     <section className="panel"><div className="panel-head"><h2>Affinity network</h2><label>Focus artist<select value={selected.id} onChange={e=>setPicked(artists.findIndex(a=>a.id===e.target.value))}>{artists.map(a=><option key={a.id} value={a.id}>{a.name} · {a.context}</option>)}</select></label></div>
       <svg viewBox="0 0 720 380" className="network" role="img" aria-label="Artist similarity network">
         {points.flatMap((p,i)=>points.slice(i+1).map((q,k)=>{
           const score=matrix[i][i+1+k].score;
-          return score?<line key={p.id+q.id} x1={p.x} x2={q.x} y1={p.y} y2={q.y} stroke={p.id===selected.id||q.id===selected.id?"#51e5d6":"#675c9c"} strokeWidth={1+score*7} opacity={Math.max(.24,score)}/>:null;
+          return score?<line key={p.id+q.id} x1={p.x} x2={q.x} y1={p.y} y2={q.y} stroke={p.id===selected.id||q.id===selected.id?"#1f4a42":"#8a8478"} strokeWidth={1+score*7} opacity={Math.max(.24,score)}/>:null;
         }))}
-        {points.map((p,i)=><g key={p.id} onClick={()=>setPicked(i)} className="network-node"><circle cx={p.x} cy={p.y} r={18} fill={p.id===selected.id?"#62ebde":"#8374ec"}/><text x={p.x} y={p.y+39} textAnchor="middle" fill="#e1efff">{artists[i].name}</text></g>)}
+        {points.map((p,i)=><g key={p.id} onClick={()=>setPicked(i)} className="network-node"><circle cx={p.x} cy={p.y} r={18} fill={p.id===selected.id?"#c23b26":"#1f4a42"}/><text x={p.x} y={p.y+39} textAnchor="middle" fill="#161614">{artists[i].name}</text></g>)}
       </svg>
     </section>
   </div>;
@@ -201,12 +201,24 @@ export function App(){
     location.hash="ticket-forecast";
   }
   return <div className="shell">
-    <aside><a className="brand" href="#overview"><span className="brandmark"><AudioLines size={22}/></span>CROWDOS</a>
-      <div className="workspace"><span className="workspace-icon"><Activity size={17}/></span><div><b>OutOfToken</b><small>Festival workspace</small></div></div>
-      <nav aria-label="Workspace">{pages.map(([id,label,Icon])=><a href={`#${id}`} aria-current={page===id?"page":undefined} key={id}><Icon size={17}/><span>{label}</span></a>)}</nav>
-    </aside>
-    <div className="workspace-main"><header><div className="breadcrumb">Workspace <span>/</span> <b>{active[1]}</b></div><div className="toolbar"><a href="#copilot">Open Copilot</a><span className="pill">{festival?.configuration_status??"CONNECTING"}</span><button disabled={!defaults||resetting||busy} onClick={()=>void reset()}><RotateCcw size={14}/>{resetting?"Resetting…":"Reset demo"}</button></div></header>
-      <main>
+    <header className="topbar">
+      <div className="topbar-left">
+        <a className="brand" href="#overview" aria-label="CROWDOS">
+          <img src="/crowdos-logo.png" alt="CROWDOS" className="brand-logo" />
+        </a>
+        <span className="topbar-divider" aria-hidden="true" />
+        <span className="workspace-tag">Festival workspace</span>
+      </div>
+      <div className="topbar-right">
+        <a className="topbar-link" href="#copilot">Open MCP</a>
+        <span className="status-label">{festival?.configuration_status??"CONNECTING"}</span>
+        <button className="topbar-btn" disabled={!defaults||resetting||busy} onClick={()=>void reset()}><RotateCcw size={14}/>{resetting?"Resetting…":"Reset demo"}</button>
+      </div>
+    </header>
+    <nav className="tabbar" aria-label="Workspace">
+      {pages.map(([id,label,Icon])=><a href={`#${id}`} aria-current={page===id?"page":undefined} key={id}><Icon size={15}/><span>{label}</span></a>)}
+    </nav>
+    <main>
         {page==="overview"&&festival&&<div className="toolbar mb-3">
           <button type="button" disabled={busy||resetting} onClick={()=>setCreating(v=>!v)}>{creating?"Close festival setup":"Create demo festival"}</button>
         </div>}
@@ -230,9 +242,8 @@ export function App(){
           {page==="simulation"&&(simulation?<DigitalTwin data={simulation}/>:<p className="notice" role="status">{simBusy?"Simulation is running.":simError||"Generate a schedule to start playback."} <a href="#optimizer">Open Lineup Optimizer</a></p>)}
           {page==="sources"&&<Sources key={draftKey} festival={festival} onSaved={v=>{setFestival(v);stopSimulation();if(used)defaultSimulation(used);}}/>}
           {page==="copilot"&&<Copilot key={draftKey} forecast={input} schedule={input===used?scheduleContext:undefined}
-            candidateIds={artists.map(a=>a.id).slice(0,16)} onApply={applyCopilot} venueBusy={resetting||busy}/>}
+            candidateIds={artists.map(a=>a.id).slice(0,16)} onApply={applyCopilot} onRefreshFestival={()=>void request<FestivalConfiguration>("/api/festival").then(setFestival).catch(()=>{})} venueBusy={resetting||busy}/>}
         </>}
       </main>
-    </div>
   </div>;
 }

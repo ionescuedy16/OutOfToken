@@ -1,5 +1,5 @@
 export type Mode = "original" | "optimized";
-export const initialPlayback = { mode: "optimized" as Mode, day: 1, playing: false, position: null as number | null, speed: 1, heat: false };
+export const initialPlayback = { mode: "optimized" as Mode, day: 1, playing: false, position: null as number | null, speed: 1, heat: true };
 type Playback = typeof initialPlayback;
 type Action =
   | { type: "toggle"; start:number; end:number }

@@ -71,7 +71,25 @@ export function ArtistResearchTab({
 
   const [query, setQuery] = useState('');
   const [country, setCountry] = useState('RO');
-  const [mode, setMode] = useState<ResearchMode>('local');
+  const [mode, setMode] = useState<ResearchMode>(() => {
+    try {
+      const saved = localStorage.getItem('boundle_research_mode_v1');
+      if (saved === 'local' || saved === 'hybrid' || saved === 'ai' || saved === 'quick') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'local';
+  });
+  const handleModeChange = (next: ResearchMode) => {
+    setMode(next);
+    try {
+      localStorage.setItem('boundle_research_mode_v1', next);
+    } catch {
+      // ignore
+    }
+  };
   const [candidates, setCandidates] = useState<ArtistCandidate[] | null>(null);
   const [showAllMatches, setShowAllMatches] = useState(false);
   const [result, setResult] = useState<ResearchResult | null>(null);
@@ -88,7 +106,6 @@ export function ArtistResearchTab({
     fetchResearchUsage()
       .then((u) => {
         setUsage(u);
-        if (u.default_mode) setMode(u.default_mode);
       })
       .catch(() => {});
     fetchSavedArtists()
@@ -174,6 +191,11 @@ export function ArtistResearchTab({
   const roCovered = allReadings.find(
     (r) => r.metric === 'covered_city_listener_reach' || r.key.includes('covered_RO')
   );
+  const isLikelyClone =
+    !!profile &&
+    spMonthly?.item.value != null &&
+    spMonthly.item.value <= 100 &&
+    !roCovered;
 
   const unlinkedGlobal = globalCachedArtists.filter(
     (g) => !workspaceArtists.some((w) => w.id === g.id)
@@ -261,7 +283,7 @@ export function ArtistResearchTab({
           Research Mode
           <select
             value={mode}
-            onChange={(e) => setMode(e.target.value as ResearchMode)}
+            onChange={(e) => handleModeChange(e.target.value as ResearchMode)}
             className="mt-1 w-full rounded-xl border border-[#DFDED7] bg-white px-3 py-2 text-sm text-[#141414] focus:border-[#141414] focus:outline-none"
           >
             <option value="local">Local ({formatShortModelName(activeLocalModel)} + DDGS)</option>
@@ -459,6 +481,11 @@ export function ArtistResearchTab({
                       Identity: {result.identity.status}
                     </span>
                   )}
+                  {isLikelyClone && (
+                    <span className="rounded-md border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-800">
+                      Profil clonă / cont secundar
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1 font-mono text-[11.5px] text-[#7A7973]">
                   {profile.id} · Origin: {profile.country || 'Unknown'} · Target: {country} · Mode:{' '}
@@ -521,6 +548,15 @@ export function ArtistResearchTab({
             </div>
           </div>
 
+          {isLikelyClone && (
+            <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-800">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Acesta pare a fi un profil clonă / cont duplicat (doar{' '}
+              {Math.round(spMonthly?.item.value ?? 0)} ascultători pe Spotify). Selectează alt
+              candidat din lista de căutare pentru artistul real.
+            </div>
+          )}
+
           {/* Highlights KPI Strip */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-xl border border-[#E7E6E0] bg-[#FAFAF7] p-3">
@@ -536,7 +572,11 @@ export function ArtistResearchTab({
                 {country} Covered City Reach
               </div>
               <div className="mt-1 text-lg font-bold tabular-nums text-[#141414]">
-                {fmtNum(roCovered?.item.value, 'listeners')}
+                {roCovered?.item.value != null
+                  ? fmtNum(roCovered.item.value, 'listeners')
+                  : isLikelyClone
+                    ? 'Profil clonă'
+                    : 'Unavailable'}
               </div>
             </div>
             <div className="rounded-xl border border-[#E7E6E0] bg-[#FAFAF7] p-3">
@@ -546,7 +586,9 @@ export function ArtistResearchTab({
               <div className="mt-1 text-lg font-bold tabular-nums text-[#141414]">
                 {profile.market?.relevance?.score != null
                   ? `${profile.market.relevance.score.toFixed(1)} / 100`
-                  : 'Unavailable'}
+                  : isLikelyClone
+                    ? 'Profil clonă'
+                    : 'Unavailable'}
               </div>
             </div>
             <div className="rounded-xl border border-[#E7E6E0] bg-[#FAFAF7] p-3">
@@ -556,7 +598,9 @@ export function ArtistResearchTab({
               <div className="mt-1 text-lg font-bold tabular-nums text-[#141414]">
                 {profile.market?.demand_potential?.score != null
                   ? `${profile.market.demand_potential.score.toFixed(1)} / 100`
-                  : 'Unavailable'}
+                  : isLikelyClone
+                    ? 'Profil clonă'
+                    : 'Unavailable'}
               </div>
             </div>
           </div>

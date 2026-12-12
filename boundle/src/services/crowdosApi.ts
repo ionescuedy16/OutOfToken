@@ -304,6 +304,19 @@ export const addFestivalStage = (name: string, capacity: number, map_x: number, 
     body: JSON.stringify({ name, capacity, map_x, map_y }),
   });
 
+export const updateFestivalStage = (
+  stageId: string,
+  name: string,
+  capacity: number,
+  map_x: number,
+  map_y: number
+) =>
+  apiJson<FestivalConfig>(`/api/festival/stages/${encodeURIComponent(stageId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, capacity: Math.max(0, Math.round(capacity)), map_x, map_y }),
+  });
+
 export const deleteFestivalStage = (stageId: string) =>
   apiJson<FestivalConfig>(`/api/festival/stages/${encodeURIComponent(stageId)}`, {
     method: 'DELETE',

@@ -18,6 +18,7 @@ import {
   deleteFestivalStage,
   fetchFestivalConfig,
   runParetoOptimization,
+  updateFestivalStage,
   updateFestivalTickets,
   type FestivalConfig,
 } from '../services/crowdosApi';
@@ -45,9 +46,19 @@ interface ScheduledSlot {
 }
 
 function fmtMin(m: number): string {
-  const h = Math.floor(m / 60) % 24;
-  const mm = m % 60;
+  const norm = ((Math.round(m) % 1440) + 1440) % 1440;
+  const h = Math.floor(norm / 60);
+  const mm = norm % 60;
   return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function parseTimeToMin(val: string, fallback: number): number {
+  const parts = val.split(':');
+  if (parts.length !== 2) return fallback;
+  const h = Number(parts[0]);
+  const mm = Number(parts[1]);
+  if (!Number.isFinite(h) || !Number.isFinite(mm)) return fallback;
+  return Math.max(0, Math.min(23, h)) * 60 + Math.max(0, Math.min(59, mm));
 }
 
 function defaultStartDate(): string {
@@ -67,6 +78,9 @@ export function LineupOptimizerTab({
   const [ticketInventory, setTicketInventory] = useState(150000);
   const [newStageName, setNewStageName] = useState('');
   const [newStageCap, setNewStageCap] = useState(25000);
+  const [stageDrafts, setStageDrafts] = useState<Record<string, { name: string; cap: number }>>({});
+  const [savingStageId, setSavingStageId] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState('');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
 
@@ -84,10 +98,19 @@ export function LineupOptimizerTab({
     }));
   };
 
+  const syncStageDrafts = (f: FestivalConfig) => {
+    const next: Record<string, { name: string; cap: number }> = {};
+    for (const st of f.stages) {
+      next[st.id] = { name: st.name, cap: Math.round(st.capacity.value ?? 0) };
+    }
+    setStageDrafts(next);
+  };
+
   useEffect(() => {
     fetchFestivalConfig()
       .then((f) => {
         setFestival(f);
+        syncStageDrafts(f);
         if (f.tickets_sold.value != null) setTicketsSold(f.tickets_sold.value);
         if (f.ticket_inventory.value != null) setTicketInventory(f.ticket_inventory.value);
       })
@@ -162,11 +185,18 @@ export function LineupOptimizerTab({
     });
   };
 
+  const flashSaved = (msg: string) => {
+    setSavedNotice(msg);
+    window.setTimeout(() => setSavedNotice((cur) => (cur === msg ? '' : cur)), 2500);
+  };
+
   const handleSaveTickets = async () => {
     try {
       const updated = await updateFestivalTickets(ticketsSold, ticketInventory);
       setFestival(updated);
+      syncStageDrafts(updated);
       setError('');
+      flashSaved('Tickets updated.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update tickets.');
     }
@@ -175,12 +205,38 @@ export function LineupOptimizerTab({
   const handleAddStage = async () => {
     if (!newStageName.trim() || newStageCap <= 0) return;
     try {
-      const updated = await addFestivalStage(newStageName.trim(), newStageCap, 0.5, 0.5);
+      const updated = await addFestivalStage(newStageName.trim(), Math.round(newStageCap), 0.5, 0.5);
       setFestival(updated);
+      syncStageDrafts(updated);
       setNewStageName('');
       setError('');
+      flashSaved(`Added stage "${newStageName.trim()}".`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add stage.');
+    }
+  };
+
+  const handleUpdateStage = async (stageId: string) => {
+    const st = festival?.stages.find((s) => s.id === stageId);
+    const draft = stageDrafts[stageId];
+    if (!st || !draft || !draft.name.trim()) return;
+    setSavingStageId(stageId);
+    try {
+      const updated = await updateFestivalStage(
+        stageId,
+        draft.name.trim(),
+        Math.max(100, Math.round(draft.cap || 0)),
+        st.map_x.value ?? 0.5,
+        st.map_y.value ?? 0.5
+      );
+      setFestival(updated);
+      syncStageDrafts(updated);
+      setError('');
+      flashSaved(`Updated ${draft.name.trim()} (${Math.round(draft.cap).toLocaleString()} cap).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update stage.');
+    } finally {
+      setSavingStageId(null);
     }
   };
 
@@ -188,9 +244,48 @@ export function LineupOptimizerTab({
     try {
       const updated = await deleteFestivalStage(stageId);
       setFestival(updated);
+      syncStageDrafts(updated);
+      setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove stage.');
     }
+  };
+
+  const handleUpdateScheduleSlot = (
+    slotIdx: number,
+    patch: Partial<Pick<ScheduledSlot, 'day' | 'start_minute' | 'end_minute' | 'stage_id' | 'stage_name' | 'stage_capacity'>>
+  ) => {
+    updateActiveIteration((it) => {
+      const res = it.result as Record<string, unknown> | null;
+      if (!res) return it;
+      const pareto = res.pareto as
+        | { pareto_front?: Array<Record<string, unknown>>; recommended_profile?: string | null }
+        | undefined;
+      if (pareto && Array.isArray(pareto.pareto_front) && pareto.pareto_front.length > 0) {
+        const targetIdx = pareto.recommended_profile
+          ? Math.max(
+              0,
+              pareto.pareto_front.findIndex((s) => s.profile === pareto.recommended_profile)
+            )
+          : 0;
+        const nextFront = pareto.pareto_front.map((sol, idx) => {
+          if (idx !== targetIdx) return sol;
+          const curSched = (sol.schedule as ScheduledSlot[] | undefined) ?? [];
+          const nextSched = curSched.map((s, i) => (i === slotIdx ? { ...s, ...patch } : s));
+          return { ...sol, schedule: nextSched };
+        });
+        return {
+          ...it,
+          result: { ...res, pareto: { ...pareto, pareto_front: nextFront } },
+        };
+      }
+      const curSched = (res.schedule as ScheduledSlot[] | undefined) ?? [];
+      if (curSched.length > 0) {
+        const nextSched = curSched.map((s, i) => (i === slotIdx ? { ...s, ...patch } : s));
+        return { ...it, result: { ...res, schedule: nextSched } };
+      }
+      return it;
+    });
   };
 
   const handleOptimize = async () => {
@@ -598,27 +693,82 @@ export function LineupOptimizerTab({
           </div>
 
           <div className="space-y-1.5">
-            {(festival?.stages ?? []).map((st) => (
-              <div
-                key={st.id}
-                className="flex items-center justify-between rounded-lg border border-[#EAEAE4] bg-white px-2.5 py-1.5 text-xs"
-              >
-                <span className="font-medium text-[#141414]">
-                  {st.name}{' '}
-                  <span className="font-mono text-[11px] text-[#62625E]">
-                    ({(st.capacity.value ?? 0).toLocaleString()} cap)
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteStage(st.id)}
-                  className="rounded p-1 text-[#8A8983] hover:text-red-700"
-                  title="Remove stage"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+            {savedNotice && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800">
+                {savedNotice}
               </div>
-            ))}
+            )}
+            {(festival?.stages ?? []).map((st) => {
+              const draft = stageDrafts[st.id] ?? {
+                name: st.name,
+                cap: Math.round(st.capacity.value ?? 0),
+              };
+              const isDirty =
+                draft.name.trim() !== st.name ||
+                Math.round(draft.cap) !== Math.round(st.capacity.value ?? 0);
+              return (
+                <div
+                  key={st.id}
+                  className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#EAEAE4] bg-white px-2 py-1.5 text-xs"
+                >
+                  <input
+                    type="text"
+                    value={draft.name}
+                    onChange={(e) =>
+                      setStageDrafts((prev) => ({
+                        ...prev,
+                        [st.id]: { ...draft, name: e.target.value },
+                      }))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && isDirty) void handleUpdateStage(st.id);
+                    }}
+                    className="min-w-[110px] flex-1 rounded border border-transparent bg-[#FAFAF7] px-2 py-1 text-xs font-medium text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+                    aria-label="Stage name"
+                  />
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={100}
+                      step={500}
+                      value={draft.cap}
+                      onChange={(e) =>
+                        setStageDrafts((prev) => ({
+                          ...prev,
+                          [st.id]: { ...draft, cap: Math.max(0, Number(e.target.value) || 0) },
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && isDirty) void handleUpdateStage(st.id);
+                      }}
+                      className="w-24 rounded border border-[#DFDED7] bg-[#FAFAF7] px-2 py-1 font-mono text-xs text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+                      aria-label="Stage capacity"
+                    />
+                    <span className="text-[10.5px] text-[#7A7973]">cap</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!isDirty || savingStageId === st.id}
+                    onClick={() => void handleUpdateStage(st.id)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                      isDirty
+                        ? 'bg-[#141414] text-white hover:bg-[#2A2A2A]'
+                        : 'border border-[#EAEAE4] bg-[#FAFAF7] text-[#9A9993]'
+                    }`}
+                  >
+                    {savingStageId === st.id ? '…' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteStage(st.id)}
+                    className="rounded p-1 text-[#8A8983] hover:text-red-700"
+                    title="Remove stage"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
             <div className="flex gap-1.5 pt-1">
               <input
                 type="text"
@@ -773,9 +923,9 @@ export function LineupOptimizerTab({
                       explanationByArtist.get(slot.artist_id);
                     const st = stageById.get(slot.stage_id);
                     const cap =
+                      (st?.cap && st.cap > 0 ? st.cap : undefined) ??
                       slot.stage_capacity ??
                       (typeof ex?.stage_capacity === 'number' ? ex.stage_capacity : undefined) ??
-                      st?.cap ??
                       0;
                     const peak =
                       slot.peak_crowd ??
@@ -797,11 +947,72 @@ export function LineupOptimizerTab({
                         <td className="py-2.5 pr-3 font-semibold text-[#141414]">
                           {slot.artist_name || artistMap.get(slot.artist_id)?.name || slot.artist_id}
                         </td>
-                        <td className="py-2.5 pr-3 font-mono text-[#4A4A46]">
-                          Day {slot.day} · {fmtMin(slot.start_minute)}–{fmtMin(slot.end_minute)}
+                        <td className="py-2.5 pr-3">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <select
+                              value={slot.day}
+                              onChange={(e) =>
+                                handleUpdateScheduleSlot(idx, { day: Number(e.target.value) || 1 })
+                              }
+                              className="rounded border border-[#DFDED7] bg-[#FAFAF7] px-1.5 py-1 font-mono text-[11px] text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+                            >
+                              {Array.from({ length: Math.max(1, activeIteration.days) }, (_, d) => (
+                                <option key={d + 1} value={d + 1}>
+                                  Day {d + 1}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="time"
+                              value={fmtMin(slot.start_minute)}
+                              onChange={(e) => {
+                                const nextStart = parseTimeToMin(e.target.value, slot.start_minute);
+                                const dur = Math.max(30, slot.end_minute - slot.start_minute);
+                                handleUpdateScheduleSlot(idx, {
+                                  start_minute: nextStart,
+                                  end_minute: Math.max(nextStart + 30, nextStart + dur),
+                                });
+                              }}
+                              className="rounded border border-[#DFDED7] bg-[#FAFAF7] px-1.5 py-1 font-mono text-[11px] text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+                            />
+                            <span className="text-[#8A8983]">–</span>
+                            <input
+                              type="time"
+                              value={fmtMin(slot.end_minute)}
+                              onChange={(e) =>
+                                handleUpdateScheduleSlot(idx, {
+                                  end_minute: parseTimeToMin(e.target.value, slot.end_minute),
+                                })
+                              }
+                              className="rounded border border-[#DFDED7] bg-[#FAFAF7] px-1.5 py-1 font-mono text-[11px] text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+                            />
+                          </div>
                         </td>
-                        <td className="py-2.5 pr-3 text-[#141414]">
-                          {slot.stage_name || st?.name || slot.stage_id}
+                        <td className="py-2.5 pr-3">
+                          {festival?.stages?.length ? (
+                            <select
+                              value={slot.stage_id}
+                              onChange={(e) => {
+                                const chosen = festival.stages.find((s) => s.id === e.target.value);
+                                handleUpdateScheduleSlot(idx, {
+                                  stage_id: e.target.value,
+                                  stage_name: chosen?.name ?? e.target.value,
+                                  stage_capacity: chosen?.capacity.value ?? cap,
+                                });
+                              }}
+                              className="rounded border border-[#DFDED7] bg-[#FAFAF7] px-2 py-1 text-xs font-medium text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+                            >
+                              {festival.stages.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({(s.capacity.value ?? 0).toLocaleString()})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-[#141414]">
+                              {slot.stage_name || st?.name || slot.stage_id}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 pr-3">
                           <div className="flex items-center gap-2">

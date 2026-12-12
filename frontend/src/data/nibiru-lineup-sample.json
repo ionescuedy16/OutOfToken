@@ -1,0 +1,135 @@
+{
+ "id": "sample-evening",
+ "name": "Sample evening lineup (fictional artists)",
+ "provenance": "SIMULATED",
+ "note": "Artist names, times and popularity scores are fictional placeholders for planning simulation. They are not the real NIBIRU programme. Edit them in the Scenario panel or replace this file.",
+ "date": "2026-08-14",
+ "performances": [
+  {
+   "id": "p1",
+   "artist": "Coastline Kids Show",
+   "stageId": "center_stage",
+   "start": "19:00",
+   "end": "19:45",
+   "popularity": 40,
+   "genre": "family"
+  },
+  {
+   "id": "p2",
+   "artist": "Marea Neagră Band",
+   "stageId": "center_stage",
+   "start": "20:30",
+   "end": "21:30",
+   "popularity": 60,
+   "genre": "pop"
+  },
+  {
+   "id": "p3",
+   "artist": "Luna Vega",
+   "stageId": "center_stage",
+   "start": "22:00",
+   "end": "23:15",
+   "popularity": 85,
+   "genre": "pop"
+  },
+  {
+   "id": "p4",
+   "artist": "Nova Pulse",
+   "stageId": "arena",
+   "start": "21:00",
+   "end": "22:30",
+   "popularity": 92,
+   "genre": "electronic"
+  },
+  {
+   "id": "p5",
+   "artist": "DJ Orion",
+   "stageId": "arena",
+   "start": "23:00",
+   "end": "00:30",
+   "popularity": 75,
+   "genre": "electronic"
+  },
+  {
+   "id": "p6",
+   "artist": "Solaris Collective",
+   "stageId": "arena",
+   "start": "00:45",
+   "end": "02:15",
+   "popularity": 65,
+   "genre": "electronic"
+  },
+  {
+   "id": "p7",
+   "artist": "Acoustic Sunset",
+   "stageId": "piateta",
+   "start": "18:30",
+   "end": "19:30",
+   "popularity": 35,
+   "genre": "acoustic"
+  },
+  {
+   "id": "p8",
+   "artist": "Street Brass Costinești",
+   "stageId": "piateta",
+   "start": "20:00",
+   "end": "21:00",
+   "popularity": 45,
+   "genre": "brass"
+  },
+  {
+   "id": "p9",
+   "artist": "Retro Hits Live",
+   "stageId": "piateta",
+   "start": "22:30",
+   "end": "23:30",
+   "popularity": 50,
+   "genre": "retro"
+  },
+  {
+   "id": "p10",
+   "artist": "Open Mic Stand-up",
+   "stageId": "the_fool",
+   "start": "20:00",
+   "end": "21:00",
+   "popularity": 40,
+   "genre": "comedy"
+  },
+  {
+   "id": "p11",
+   "artist": "Headliner Stand-up Set",
+   "stageId": "the_fool",
+   "start": "21:30",
+   "end": "22:30",
+   "popularity": 60,
+   "genre": "comedy"
+  },
+  {
+   "id": "p12",
+   "artist": "Brass & Beer",
+   "stageId": "beraria",
+   "start": "19:30",
+   "end": "21:00",
+   "popularity": 45,
+   "genre": "brass"
+  },
+  {
+   "id": "p13",
+   "artist": "Rock Covers Night",
+   "stageId": "beraria",
+   "start": "21:30",
+   "end": "23:30",
+   "popularity": 55,
+   "genre": "rock"
+  },
+  {
+   "id": "p14",
+   "artist": "Eclipse DJ Set",
+   "stageId": "eclipse",
+   "start": "22:00",
+   "end": "02:00",
+   "popularity": 50,
+   "genre": "electronic"
+  }
+ ]
+}

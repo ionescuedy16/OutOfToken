@@ -1,0 +1,22 @@
+import { chromium } from 'playwright-core';
+
+const browser = await chromium.launch({ executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', headless: true, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1680, height: 960 } });
+await page.goto('http://localhost:5173/', { waitUntil: 'networkidle' });
+await page.waitForSelector('canvas');
+await page.waitForTimeout(6000);
+await page.evaluate(() => window.__crowdos.getState().requestCamera({ kind: 'top' }));
+await page.waitForTimeout(2000);
+await page.click('button:has-text("Edit Map")');
+await page.fill('input[placeholder="Editor token"]', 'demo-editor-token');
+await page.click('button:has-text("Unlock")');
+await page.waitForSelector('button:has-text("Re-simulate with this layout")');
+await page.click('.seg button:has-text("Add")');
+const tool = await page.evaluate(() => window.__crowdos.getState().editTool);
+const box = await page.locator('.viewport canvas').boundingBox();
+console.log('tool', tool, JSON.stringify(box));
+await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+await page.mouse.down(); await page.mouse.up();
+await page.waitForTimeout(800);
+console.log('temp zones', await page.evaluate(() => window.__crowdos.getState().layout.zones.filter((z) => z.temporary).map((z) => z.polygon[0])));
+await browser.close();

@@ -68,15 +68,21 @@ class LocalModelClient:
             raise ProviderError("LM Studio is not reachable. Start its local server.") from None
         except ValueError:
             raise ProviderError("LM Studio returned an invalid model list") from None
-        models = {item.get("id") for item in (data.get("data") or []) if isinstance(item, dict)} \
-            if isinstance(data, dict) else set()
+        models = [item.get("id") for item in (data.get("data") or []) if isinstance(item, dict) and isinstance(item.get("id"), str) and item.get("id").strip()] \
+            if isinstance(data, dict) else []
         if self.model not in models:
-            # LM Studio lists a model as "qwen3.5-4b" or "qwen/qwen3.5-4b" depending on its source.
-            short = self.model.rsplit("/", 1)[-1]
-            matches = [name for name in models if isinstance(name, str) and name.rsplit("/", 1)[-1] == short]
-            if len(matches) != 1:
-                raise ProviderError(f"LM Studio does not list the configured model {self.model}")
-            self.model = matches[0]
+            short = self.model.rsplit("/", 1)[-1].lower()
+            exact = [name for name in models if name.rsplit("/", 1)[-1].lower() == short]
+            if len(exact) == 1:
+                self.model = exact[0]
+            else:
+                qwen_or_gemma = [name for name in models if any(k in name.lower() for k in ("qwen", "gemma"))]
+                if qwen_or_gemma:
+                    self.model = qwen_or_gemma[0]
+                elif models:
+                    self.model = models[0]
+                else:
+                    raise ProviderError(f"LM Studio does not list any loaded models (expected {self.model})")
         self._ready_until = time.monotonic() + 30
 
     def _post(self, body):

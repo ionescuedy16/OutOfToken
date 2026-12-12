@@ -9,12 +9,15 @@ from backend.copilot_routes import build_copilot_router
 from backend.forecast_routes import build_forecast_router
 from backend.models.contracts import FestivalConfiguration, FestivalCreate, StageUpdate, TicketInventoryUpdate
 from backend.optimization_routes import build_optimization_router
+from backend.research_lab_routes import build_research_lab_router
 from backend.research_routes import build_research_router
 from backend.providers.copilot_responses import build_copilot_model
 from backend.services.artist_research import ArtistResearchService, build_artist_service
 from backend.services.copilot import CopilotService
 from backend.services.festival_state import ROOT, FestivalStore
 from backend.services.forecast_service import ForecastService
+from backend.services.research_lab_engine import ResearchLabEngine
+from backend.services.research_lab_store import ResearchLabStore
 from backend.services.research_store import ResearchStore
 from backend.services.simulation_service import SimulationService
 from backend.simulation_routes import build_simulation_router
@@ -46,6 +49,9 @@ def create_app(
     app.include_router(build_copilot_router(CopilotService(
         forecasts, simulation, model,
     )))
+    lab_db_path = os.environ.get("CROWDOS_RESEARCH_LAB_DB", "data/research_lab.sqlite3")
+    lab_store = ResearchLabStore(ROOT / Path(lab_db_path))
+    app.include_router(build_research_lab_router(lab_store, ResearchLabEngine(lab_store)))
 
     @app.get("/api/health")
     def health() -> HealthResponse:

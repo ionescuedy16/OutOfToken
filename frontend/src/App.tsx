@@ -10,6 +10,7 @@ import type { ForecastArtist, ForecastComparison, ForecastDefaults } from "./for
 import { count, pct, TicketForecast } from "./TicketForecast";
 import type { ForecastInput } from "./TicketForecast";
 import { ParetoOptimizer } from "./ParetoOptimizer";
+import { ResearchLab } from "./ResearchLab";
 
 const pages = [
   ["overview", "Overview"],
@@ -20,6 +21,7 @@ const pages = [
   ["simulation", "Crowd Simulation"],
   ["sources", "Data Sources"],
   ["copilot", "Schedule Copilot"],
+  ["lab", "Research Lab"],
 ] as const;
 type Page = typeof pages[number][0];
 const readPage = ():Page => pages.find(([id])=>id===location.hash.slice(1))?.[0]??"overview";
@@ -283,12 +285,16 @@ export function App(){
         <a className="brand" href="#overview">CROWDOS</a>
         <span className="workspace-tag">{festival?.name ?? "Festival workspace"}</span>
       </div>
-      <div className="topbar-right">
+      <div className="topbar-right" style={{display:"flex",gap:"10px",alignItems:"center"}}>
+        <a href={page==="lab"?"#overview":"#lab"} className="pill" style={{textDecoration:"none"}}>
+          {page==="lab"?"Back to CROWDOS":"Open Research Lab"}
+        </a>
         <span className="status-label">{festival?.configuration_status === "UNAVAILABLE" ? "UNCONFIGURED" : (festival?.configuration_status ?? "CONNECTING")}</span>
       </div>
     </header>
+    {page==="lab"?<ResearchLab/>:<>
     <nav className="subnav" aria-label="Workspace">
-      {pages.map(([id, label]) => (
+      {pages.filter(([id])=>id!=="lab").map(([id, label]) => (
         <a href={`#${id}`} aria-current={page === id ? "page" : undefined} key={id}>
           {label}
         </a>
@@ -321,5 +327,6 @@ export function App(){
           candidateIds={artists.map(a=>a.id).slice(0,16)} onApply={applyCopilot} venueBusy={resetting||busy}/>}
       </>}
     </main>
+    </>}
   </div>;
 }

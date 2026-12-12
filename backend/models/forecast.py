@@ -35,9 +35,10 @@ class ForecastSettings(Contract):
     baseline_conversion: Probability = 0.20
     artist_conversion: Probability = 0.24
     missing_reach_strength: Probability = 0.35
-    # adaptive: adjust the base prior with artist-specific evidence when national reach is not measured.
-    # fixed: use the base prior unchanged (previous behavior).
-    reach_model: Literal["adaptive", "fixed"] = "adaptive"
+    # Adaptive uses market audience evidence. Fixed and legacy allow comparisons with the older models.
+    reach_model: Literal["adaptive", "fixed", "legacy"] = "adaptive"
+    assumed_market_listener_share: Probability = 0.0025
+    # Retained for the legacy logit model.
     adaptive_strength: FiniteFloat = Field(default=1.0, ge=0, le=2)
     reference_listeners: int = Field(default=5_000_000, ge=10_000, le=500_000_000)
     overlap_strength: Probability = 0.85
@@ -141,6 +142,11 @@ class ArtistReach(Contract):
     evidence_level: Literal["measured_local", "partial_local", "globally_informed", "proxy", "prior"] = "prior"
     forecast_coverage: Probability = 0.0
     adjustments: list[ReachAdjustment] = Field(default_factory=list)
+    audience_basis: Literal["national", "matched_share", "world_share_scenario", "city_proxy", "prior", "legacy"] = "legacy"
+    modeled_market_audience: Count | None = None
+    reach_low: Probability | None = None
+    reach_high: Probability | None = None
+    market_share_assumption: Probability | None = None
 
 
 class SegmentForecast(Contract):
@@ -151,6 +157,7 @@ class SegmentForecast(Contract):
     geographic_accessibility: Probability
     music_preferences: dict[str, Probability]
     artist_preferences: dict[ArtistId, Probability]
+    artist_interest: dict[ArtistId, Probability] = Field(default_factory=dict)
     baseline_festival_interest: Probability
     existing_ticket_owners: int = Field(ge=0)
     existing_ticket_ownership_probability: Probability
@@ -317,7 +324,7 @@ class ArtistImpact(Contract):
     reach_source: DataStatus
     reach_explanation: str
     artist_reach: ArtistReach | None = None
-    reach_model: Literal["adaptive", "fixed"] = "adaptive"
+    reach_model: Literal["adaptive", "fixed", "legacy"] = "adaptive"
     open_market: FiniteFloat = 0.0
     prior_driven: bool
     scenario_spread_used: Probability

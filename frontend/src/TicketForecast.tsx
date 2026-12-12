@@ -76,6 +76,9 @@ export function TicketForecast({ input, defaults, festival, artists, onChange, o
         {[...new Map([...defaults.artists,...artists].map(a=>[a.id,a])).values()].map(a=><label className="check" key={a.id}><input type="checkbox" checked={row.artist_ids.includes(a.id)} onChange={()=>toggle(i,a.id)}/><span><b>{a.name}</b><small>{a.context} · {a.status}</small></span></label>)}
       </fieldset>)}</div>
       <details><summary>Audience and conversion assumptions</summary><div className="fields">
+        <label>Assumed local share of worldwide listeners (%)<input type="number" min={0} max={100} step="any"
+          value={Number(((input.settings.assumed_market_listener_share ?? 0.0025) * 100).toFixed(4))}
+          onChange={event => setSetting("assumed_market_listener_share", Number(event.target.value) / 100)}/></label>
         {(["baseline_interest","baseline_conversion","artist_conversion","show_up_rate","overlap_strength","scenario_spread"] as const).map(key=><label key={key}>{key.replaceAll("_"," ")} (%)<input type="number" min={0} max={100} step="any" value={Number((input.settings[key]*100).toFixed(4))} onChange={e=>setSetting(key,Number(e.target.value)/100)}/></label>)}
         <label>Interest model<select value={input.settings.interest_model} onChange={e=>setSetting("interest_model",e.target.value)}><option value="affinity_adjusted">Affinity adjusted</option><option value="independent">Conditional independence</option></select></label>
       </div></details>

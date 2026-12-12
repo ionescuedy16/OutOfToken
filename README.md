@@ -46,8 +46,6 @@ $env:CROWDOS_RESEARCH_CONTACT = 'your-team-email@example.org'
 $env:OPENAI_API_KEY = Read-Host 'OpenAI API key' -MaskInput
 $env:CROWDOS_RESEARCH_MODE = 'hybrid'
 $env:CROWDOS_OPENAI_MODEL = 'gpt-6.1-terra'
-$env:CROWDOS_OPENAI_MAX_WEB_SEARCHES = '5'
-$env:CROWDOS_OPENAI_MAX_OUTPUT_TOKENS = '2500'
 $env:CROWDOS_OPENAI_TIMEOUT = '120'
 $env:CROWDOS_OPENAI_BUDGET_USD = '5'
 # Soundcharts (approved credentials). Prefer client credentials; legacy app ID and key also work.

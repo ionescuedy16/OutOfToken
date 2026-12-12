@@ -65,6 +65,7 @@ class ArtistEvidence(DataObservation):
     evidence_excerpt: str | None
     confidence_explanation: str = Field(min_length=1)
     provider_measurement: ProviderMeasurement | None = None
+    observed_on: date | None = None
     # How CROWDOS checked the value, separate from the data status:
     # provider_consistent / provider_unpaired / provider_conflict (Soundcharts paired checks),
     # page_verbatim (local pipeline: excerpt found on the downloaded page),
@@ -197,6 +198,53 @@ class DataQualityWarning(Contract):
     message: str
 
 
+IntelligenceCategory = Literal[
+    "identity", "popularity", "momentum", "romania", "audience", "performance", "history",
+    "scheduling", "relationships", "crowd",
+]
+
+
+class IntelligenceFact(Contract):
+    """One structured, sourced artist fact. Basis separates measurements from interpretations."""
+    category: IntelligenceCategory
+    attribute: str
+    value: str
+    number: FiniteFloat | None = None
+    unit: str | None = None
+    scope: str = "WORLD"
+    platform: str | None = None
+    observed_on: str | None = None
+    source: DataSource
+    status: DataStatus
+    basis: Literal["measured", "documented", "proxy", "assumption"]
+    evidence: str | None = None
+    usage: list[str] = Field(default_factory=list)
+    retrieved_at: AwareDatetime | None = None
+    conflict: bool = False
+
+
+class ArtistRelationship(Contract):
+    name: str
+    kind: Literal["provider_similarity", "collaboration", "joint_tour", "bandmate", "co_appearance", "shared_genre", "measured_overlap"]
+    status: DataStatus
+    source: DataSource | None = None
+    evidence: str | None = None
+    shared_listener_percent: FiniteFloat | None = Field(default=None, ge=0, le=100)
+    platform: str | None = None
+    period: str | None = None
+
+
+class ArtistIntelligence(Contract):
+    depth: Literal["quick", "standard", "deep"] = "quick"
+    aliases: list[str] = Field(default_factory=list)
+    links: list[DataSource] = Field(default_factory=list)
+    facts: list[IntelligenceFact] = Field(default_factory=list)
+    relationships: list[ArtistRelationship] = Field(default_factory=list)
+    completeness: dict[str, str] = Field(default_factory=dict)
+    stale_categories: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
 class ArtistProfile(Contract):
     id: str
     name: str
@@ -217,6 +265,7 @@ class ArtistProfile(Contract):
     market: ArtistMarket | None = None
     data_quality_warnings: list[DataQualityWarning] = Field(default_factory=list)
     research_signals: list[ResearchSignal] = Field(default_factory=list)
+    intelligence: ArtistIntelligence | None = None
 
 
 class HistoricalEvent(Contract):

@@ -27,7 +27,7 @@ class ForecastService:
             lineups=[LineupInput.model_validate(lineup) for lineup in fixture["lineups"]],
         )
 
-    def compare(self, request, *, festival=None):
+    def compare(self, request, *, festival=None, scenario_artist_id=None):
         ids = set(request.candidate_artist_ids) | set(request.committed_artist_ids)
         ids.update(artist_id for lineup in request.lineups for artist_id in lineup.artist_ids)
         profiles, unavailable = [], []
@@ -43,7 +43,8 @@ class ForecastService:
         events = [
             HistoricalEvent.model_validate(item) for item in self.research.store.list("historical_event", limit=1000)
         ]
-        return compare_lineups(festival if festival is not None else self.festival_store.read(), request, profiles, events)
+        return compare_lineups(festival if festival is not None else self.festival_store.read(), request, profiles, events,
+                               scenario_artist_id=scenario_artist_id)
 
     def artist_impact(self, request, *, festival=None):
         """Counterfactual: existing lineup (A) vs. lineup plus the artist (B), both run by the same engine.
@@ -64,20 +65,20 @@ class ForecastService:
         prior = planned.evidence_level != "measured_local"
         # Evidence-aware uncertainty: weaker reach evidence widens the conservative/optimistic range.
         widen = {"measured_local": 1.0, "partial_local": 1.2, "globally_informed": 1.4, "proxy": 1.5, "prior": 1.6}
-        spread = min(0.6, settings.scenario_spread * widen[planned.evidence_level])
+        spread = (settings.scenario_spread if settings.reach_model == "adaptive"
+                  else min(0.6, settings.scenario_spread * widen[planned.evidence_level]))
         run = ForecastRequest(
             market=request.market, settings=settings.model_copy(update={"scenario_spread": spread, "samples": 0}),
             lineups=[{"name": "Existing lineup", "artist_ids": reference},
                      {"name": "Existing lineup + artist", "artist_ids": compared}],
         )
-        result = self.compare(run, festival=festival)
+        result = self.compare(run, festival=festival, scenario_artist_id=artist)
         before, after = result.scenarios
         reach = next((item for item in result.local_reach if item.artist_id == artist), None)
-        strength = reach.reach_strength if reach else settings.missing_reach_strength
         potential = incremental = 0.0
         for old, new in zip(before.segments, after.segments):
             open_market = max(0.0, new.population - new.existing_ticket_owners)
-            potential += open_market * new.artist_preferences.get(artist, 0.0) * strength
+            potential += open_market * new.artist_interest.get(artist, 0.0)
             incremental += open_market * max(0.0, new.lineup_interest - old.lineup_interest)
         incremental = min(incremental, potential)
         overlap = max(0.0, potential - incremental)
@@ -96,9 +97,6 @@ class ForecastService:
                 total_tickets_sold=round(anchor.estimated_total_ticket_sales + sold, 1),
                 remaining_inventory=round(left - sold, 1), unmet_demand=round(demand - sold, 1),
             ))
-        scenarios.sort(key=lambda item: item.additional_ticket_demand)
-        for item, name in zip(scenarios, ("conservative", "expected", "optimistic")):
-            item.name = name
         expected = scenarios[1]
         coverage = candidate.market.demand_potential.coverage if candidate.market and candidate.market.demand_potential else None
         reliability = ("evidence_anchored" if not prior else "insufficient" if not candidate.genres
@@ -118,21 +116,16 @@ class ForecastService:
             prior_driven=prior, scenario_spread_used=spread, evidence_coverage=coverage, reliability=reliability,
             assumptions=[
                 f"Scenario A = existing lineup ({len(reference)} artists); Scenario B = A + this artist. Every figure is B − A from the same forecast engine.",
-                f"Market population {request.market.population:,}; reach strength {strength:.3f}"
-                + (" from measured local listeners." if not prior else
-                   f" (adaptive: base prior {settings.missing_reach_strength:.0%} adjusted by artist evidence, {planned.evidence_level.replace('_', ' ')})."
-                   if settings.reach_model == "adaptive" and planned.evidence_level != "prior" else
-                   " from the configurable prior (no usable artist evidence or fixed mode)."),
+                f"Market population {request.market.population:,}. {planned.explanation}",
                 f"Conversion: baseline {settings.baseline_conversion:.0%}, artist {settings.artist_conversion:.0%}; show-up {settings.show_up_rate:.0%}; overlap strength {settings.overlap_strength:.0%}.",
                 f"Scenario A sells {anchor.estimated_total_ticket_sales:,.0f} of {result.maximum_inventory:,} tickets "
                 f"(expected case), leaving {left:,.0f} for the artist's incremental demand.",
-                f"Conservative/optimistic scale conversions by ∓{spread:.0%}" + (" (spread widened ×1.6 because reach is prior-driven)." if prior else "."),
+                f"Scenario conversion sensitivity is ±{spread:.0%}. The adaptive model also varies the candidate's reach when evidence is incomplete.",
             ],
             limitations=[
                 "Experimental, uncalibrated scenarios: not statistical confidence intervals.",
-                "Worldwide listeners and historical festival attendance are never converted into tickets.",
-                "Potential interested audience = open market × genre preference × reach strength; it is a modeled audience, not a measured listener count.",
-                *(["No measured national listeners: the estimate is conditional on the reach-strength prior. Adjust it in Ticket Forecast settings."] if prior else []),
+                "Festival-wide attendance is never converted into artist ticket demand. Conversion uses segment fit and shared, uncalibrated purchase assumptions.",
+                "Audience overlap is modeled from lineup affinity. Shared listener and buyer counts are unavailable.",
                 *(["The artist was already in the lineup; it was removed from Scenario A to avoid double counting."] if already else []),
             ],
         )

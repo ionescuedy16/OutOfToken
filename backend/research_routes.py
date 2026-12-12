@@ -6,7 +6,7 @@ import json
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
-from backend.models.contracts import HistoricalEvent
+from backend.models.contracts import ArtistIntelligence, HistoricalEvent
 from backend.models.research import (
     ArtistCandidate, ArtistId, ArtistName, ArtistSearch, Country, IdentityConfirmation, ImportResult, ManualArtist,
     ResearchRequest, ResearchResult,
@@ -92,6 +92,14 @@ def build_research_router(service) -> APIRouter:
 
         return StreamingResponse(chunks(), media_type="application/x-ndjson",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @router.get("/artists/intelligence/{artist_id}")
+    def artist_intelligence(artist_id: ArtistId, country: Country = "RO") -> ArtistIntelligence:
+        """Structured artist intelligence from the SQLite cache only (no research, no external requests)."""
+        result = service.cached(artist_id, country)
+        if result is None or result.profile.intelligence is None:
+            raise HTTPException(404, detail="No cached intelligence. Research this artist for the festival country first.")
+        return result.profile.intelligence
 
     @router.post("/artists/identity/confirm")
     def confirm_identity(body: IdentityConfirmation) -> IdentityConfirmation:

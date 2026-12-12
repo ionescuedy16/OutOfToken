@@ -92,7 +92,8 @@ class ArtistImpactTests(TestCase):
         self.assertEqual((wiz.prior_driven, wiz.reliability, wiz.reach_source), (False, "evidence_anchored", "VERIFIED"))
         # Worldwide listeners alone are not national reach: Nicki stays prior-driven with a wider spread.
         self.assertTrue(nicki.prior_driven)
-        self.assertGreater(nicki.scenario_spread_used, wiz.scenario_spread_used)
+        self.assertEqual(nicki.scenarios[0].additional_ticket_demand, 0)
+        self.assertGreater(wiz.scenarios[0].additional_ticket_demand, 0)
         # Ian's conflicting Soundcharts snapshot is excluded; the estimate falls back to the labeled prior.
         self.assertTrue(ian.prior_driven)
         self.assertEqual(ian.reach_source, "UNAVAILABLE")

@@ -120,108 +120,157 @@ function AppearanceList({ items }: { items: EventAppearance[] }) {
 
 type ImpactScenario = { name: string; additional_ticket_demand: number; additional_tickets_sold: number;
   additional_unique_attendees: number; total_tickets_sold: number; remaining_inventory: number; unmet_demand: number };
-type ArtistImpact = { artist_id: string; already_in_lineup: boolean; reference_lineup: string[]; location: string;
-  market_population: number; already_sold: number; maximum_inventory: number; remaining_inventory_before: number;
-  potential_interested_audience: number; incremental_interested_audience: number; estimated_audience_overlap: number;
-  overlap_share: number; estimated_conversion_rate: number | null; scenarios: ImpactScenario[]; reach_source: string;
-  reach_explanation: string; prior_driven: boolean; scenario_spread_used: number; evidence_coverage: number | null;
-  reach_model: "adaptive" | "fixed"; open_market: number;
-  artist_reach: { reach_strength: number; base_reach_strength: number | null; evidence_level: string; forecast_coverage: number;
-    estimated_local_listeners: number | null;
-    adjustments: { factor: string; weight: number; contribution: number | null; reliability: number; logit_shift: number;
-      status: string; explanation: string; sources: DataSource[] }[] } | null;
-  reliability: string; status: string; assumptions: string[]; limitations: string[] };
+type ArtistImpact = {
+  already_in_lineup: boolean; remaining_inventory_before: number; scenarios: ImpactScenario[];
+  reach_explanation: string; assumptions: string[]; limitations: string[];
+  estimated_audience_overlap: number; estimated_conversion_rate: number | null;
+};
 export type ImpactContext = { market: FestivalMarket; settings: ForecastSettings; lineup: { name: string; artist_ids: string[] } };
 
 function ImpactSection({ artistId, context, onCompare }: {
   artistId: string; context: ImpactContext; onCompare?: (artistIds: string[]) => void;
 }) {
   const [population, setPopulation] = useState(context.market.population);
-  const [conversion, setConversion] = useState(context.settings.artist_conversion);
-  const [prior, setPrior] = useState(context.settings.missing_reach_strength);
-  const [overlap, setOverlap] = useState(context.settings.overlap_strength);
-  const [reachModel, setReachModel] = useState<"adaptive" | "fixed">(context.settings.reach_model ?? "adaptive");
+  const [conversion, setConversion] = useState(context.settings.artist_conversion * 100);
+  const [prior, setPrior] = useState(context.settings.missing_reach_strength * 100);
+  const [reachModel, setReachModel] = useState(context.settings.reach_model ?? "adaptive");
+  const [marketShare, setMarketShare] = useState((context.settings.assumed_market_listener_share ?? 0.0025) * 100);
+  const [overlap, setOverlap] = useState(context.settings.overlap_strength * 100);
   const [impact, setImpact] = useState<ArtistImpact | null>(null);
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const previewBody = JSON.stringify({ market: context.market, artist_id: artistId,
+    lineup_artist_ids: context.lineup.artist_ids, settings: context.settings });
+  const [override, setOverride] = useState<{ baseline: string; body: string } | null>(null);
+  const body = override?.baseline === previewBody ? override.body : previewBody;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setProblem("");
+    request<ArtistImpact>("/api/forecast/artist-impact", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body, signal: controller.signal,
+    }).then(result => {
+      if (!controller.signal.aborted) setImpact(result);
+    }).catch(error => {
+      if (!controller.signal.aborted) {
+        setImpact(null);
+        setProblem(error instanceof Error ? error.message : "Calculation failed.");
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [body, revision]);
+
   const count = (value: number) => Math.round(value).toLocaleString();
-  const share = (value: number) => `${Math.round(value * 100)}%`;
-  async function calculate() {
-    setLoading(true); setProblem("");
-    try {
-      setImpact(await request<ArtistImpact>("/api/forecast/artist-impact", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ market: { ...context.market, population }, artist_id: artistId,
-          lineup_artist_ids: context.lineup.artist_ids,
-          settings: { ...context.settings, artist_conversion: conversion, missing_reach_strength: prior, overlap_strength: overlap,
-            reach_model: reachModel } }),
-      }));
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : "Calculation failed.");
-    } finally { setLoading(false); }
-  }
-  useEffect(() => { void calculate(); }, [artistId]); // eslint-disable-line react-hooks/exhaustive-deps
   const expected = impact?.scenarios.find(item => item.name === "expected");
-  return <section className="panel stack mt-4" aria-label="Predictive Attendance and Ticket Demand">
-    <h3>Predictive Attendance & Ticket Demand</h3>
-    <p className="muted text-sm">Experimental, assumption-based scenarios from the forecast engine: {context.lineup.name} versus
-      {" "}{context.lineup.name} + this artist. Not calibrated confidence intervals. Recalculating makes no OpenAI requests.</p>
+  const conservative = impact?.scenarios.find(item => item.name === "conservative");
+  const optimistic = impact?.scenarios.find(item => item.name === "optimistic");
+  return <section className="panel stack mt-4" aria-label="Artist ticket and attendance forecast" aria-busy={loading}>
+    <p className="muted text-sm">Impact of adding this artist to {context.lineup.name} · {context.market.location}</p>
+    {loading && <p className="muted text-sm" role="status">Calculating forecast…</p>}
     {problem && <p className="text-sm text-red-700" role="alert">{problem}</p>}
-    {impact && expected && <>
+    {impact && expected && conservative && optimistic && <>
       <div className="two">
-        <div><h4>Estimated Additional Tickets</h4><p className="text-2xl font-semibold">{count(expected.additional_tickets_sold)}</p>
-          <p className="muted text-sm">Range {count(impact.scenarios[0].additional_tickets_sold)} – {count(impact.scenarios[2].additional_tickets_sold)}</p></div>
-        <div><h4>Estimated Additional Attendees</h4><p className="text-2xl font-semibold">{count(expected.additional_unique_attendees)}</p>
-          <p className="muted text-sm">Additional unique people (show-up adjusted), not total daily admissions</p></div>
+        <div><h4>Estimated Additional Tickets</h4>
+          <p className="text-2xl font-semibold">{count(expected.additional_tickets_sold)}</p>
+          <p className="muted text-sm">Scenario range {count(conservative.additional_tickets_sold)} – {count(optimistic.additional_tickets_sold)}</p>
+        </div>
+        <div><h4>Estimated Additional Attendees</h4>
+          <p className="text-2xl font-semibold">{count(expected.additional_unique_attendees)}</p>
+          <p className="muted text-sm">Scenario range {count(conservative.additional_unique_attendees)} – {count(optimistic.additional_unique_attendees)}</p>
+        </div>
       </div>
-      <p className="text-sm">Reliability · {impact.reliability.replaceAll("_", " ")} · reach {impact.reach_source}
-        {impact.evidence_coverage !== null && ` · demand-potential evidence coverage ${share(impact.evidence_coverage)}`}
-        {impact.prior_driven && " · conditional on the reach-strength prior (no measured national listeners)"}</p>
-      <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-3">
-        <div><dt className="muted">Potential interested audience</dt><dd>{count(impact.potential_interested_audience)}</dd></div>
-        <div><dt className="muted">Estimated audience overlap</dt><dd>{count(impact.estimated_audience_overlap)} ({share(impact.overlap_share)})</dd></div>
-        <div><dt className="muted">Incremental interested audience</dt><dd>{count(impact.incremental_interested_audience)}</dd></div>
-        <div><dt className="muted">Estimated conversion rate</dt><dd>{impact.estimated_conversion_rate === null ? "Unavailable" : share(impact.estimated_conversion_rate)}</dd></div>
-        <div><dt className="muted">Additional ticket demand</dt><dd>{count(expected.additional_ticket_demand)}</dd></div>
-        <div><dt className="muted">Additional tickets sold (inventory-limited)</dt><dd>{count(expected.additional_tickets_sold)}</dd></div>
-      </dl>
-      {impact.artist_reach && <div className="mt-2 text-sm">
-        <p><strong>Base reach prior</strong> {share(impact.artist_reach.base_reach_strength ?? prior)} → <strong>
-          {impact.artist_reach.evidence_level === "measured_local" ? "Measured local reach" : impact.reach_model === "adaptive" ? "Adaptive artist reach" : "Fixed reach"}</strong>{" "}
-          {(impact.artist_reach.reach_strength * 100).toFixed(1)}% ({((impact.artist_reach.reach_strength - (impact.artist_reach.base_reach_strength ?? prior)) * 100).toFixed(1)} pts)
-          · {impact.artist_reach.evidence_level.replaceAll("_", " ")} · forecast evidence coverage {share(impact.artist_reach.forecast_coverage)}</p>
-        {impact.artist_reach.adjustments.length > 0 && <ul className="list-disc pl-5">{impact.artist_reach.adjustments.map(item =>
-          <li key={item.factor}>{item.factor.replaceAll("_", " ")} · {item.contribution === null ? "unavailable · no adjustment" :
-            `${item.logit_shift >= 0 ? "+" : ""}${item.logit_shift.toFixed(3)} logit (contribution ${item.contribution.toFixed(2)}, reliability ${share(item.reliability)}, weight ${share(item.weight)})`}
-            · {item.status}<span className="muted"> · {item.explanation}</span></li>)}</ul>}
-        <p className="muted">How the number is built · open market {count(impact.open_market)} (population minus existing ticket owners)
-          → × artist reach {(impact.artist_reach.reach_strength * 100).toFixed(1)}% × segment genre preference = reachable interested audience {count(impact.potential_interested_audience)}
-          → minus overlap with the lineup {count(impact.estimated_audience_overlap)} = incremental interested audience {count(impact.incremental_interested_audience)}
-          → × conversion ≈ {impact.estimated_conversion_rate === null ? "n/a" : share(impact.estimated_conversion_rate)} = demand {count(expected.additional_ticket_demand)}
-          → inventory limit ({count(impact.remaining_inventory_before)} left) = tickets {count(expected.additional_tickets_sold)}
-          → × show-up = unique attendees {count(expected.additional_unique_attendees)}.</p>
-      </div>}
-      <table className="mt-2 text-sm"><thead><tr><th>Scenario</th><th>Demand</th><th>Tickets sold</th><th>Attendees</th><th>Inventory left</th></tr></thead>
-        <tbody>{impact.scenarios.map(item => <tr key={item.name}><td>{item.name}</td><td>{count(item.additional_ticket_demand)}</td>
-          <td>{count(item.additional_tickets_sold)}</td><td>{count(item.additional_unique_attendees)}</td><td>{count(item.remaining_inventory)}</td></tr>)}</tbody></table>
-      <p className="muted text-sm">Context · {impact.location} · market population {count(impact.market_population)} · capacity {count(impact.maximum_inventory)} tickets ·
-        {" "}{count(impact.already_sold)} sold · {count(impact.remaining_inventory_before)} left after the existing lineup · existing lineup {impact.reference_lineup.length} artists
-        {impact.already_in_lineup && " · artist already in lineup: removed from the baseline to avoid double counting"}</p>
+      <p className="muted text-sm">{impact.reach_explanation}</p>
+      {impact.already_in_lineup && <p className="muted text-sm">Impact is measured against the lineup with this artist removed.</p>}
+      <details>
+        <summary>Forecast details</summary>
+        <table className="mt-2 text-sm"><thead><tr><th>Scenario</th><th>Demand</th><th>Tickets sold</th><th>Attendees</th></tr></thead>
+          <tbody>{impact.scenarios.map(item => <tr key={item.name}><td>{item.name}</td><td>{count(item.additional_ticket_demand)}</td>
+            <td>{count(item.additional_tickets_sold)}</td><td>{count(item.additional_unique_attendees)}</td></tr>)}</tbody></table>
+        <p className="muted text-sm">{count(impact.remaining_inventory_before)} tickets left after the existing lineup.
+          Modeled overlap {count(impact.estimated_audience_overlap)} people.
+          {impact.estimated_conversion_rate !== null && ` Effective conversion ${(impact.estimated_conversion_rate * 100).toFixed(1)}%.`}</p>
+        <ul className="list-disc pl-5 text-sm">{[...impact.assumptions, ...impact.limitations].map(item => <li key={item}>{item}</li>)}</ul>
+      </details>
     </>}
-    <div className="flex flex-wrap items-end gap-3 text-sm">
-      <label>Market population<input className={input} type="number" min={1} value={population} onChange={event => setPopulation(Number(event.target.value))} /></label>
-      <label>Artist conversion<input className={input} type="number" step="0.01" min={0} max={1} value={conversion} onChange={event => setConversion(Number(event.target.value))} /></label>
-      <label>Reach prior<input className={input} type="number" step="0.01" min={0} max={1} value={prior} onChange={event => setPrior(Number(event.target.value))} /></label>
-      <label>Reach model<select className={input} value={reachModel} onChange={event => setReachModel(event.target.value as "adaptive" | "fixed")}>
-        <option value="adaptive">Adaptive artist reach</option><option value="fixed">Fixed reach prior</option></select></label>
-      <label>Overlap strength<input className={input} type="number" step="0.05" min={0} max={1} value={overlap} onChange={event => setOverlap(Number(event.target.value))} /></label>
-      <button type="button" className={action} disabled={loading} onClick={() => void calculate()}>{loading ? "Calculating…" : "Recalculate"}</button>
-      {onCompare && <button type="button" className="underline" onClick={() => onCompare([...context.lineup.artist_ids.filter(id => id !== artistId), artistId])}>
-        Compare in Ticket Forecast</button>}
-    </div>
-    {impact && <details><summary>Assumptions and limitations</summary>
-      <ul className="list-disc pl-5 text-sm">{[...impact.assumptions, ...impact.limitations, impact.reach_explanation].map((item, index) => <li key={index}>{item}</li>)}</ul>
+    {onCompare && <button type="button" className="text-sm underline self-start"
+      onClick={() => onCompare([...context.lineup.artist_ids.filter(id => id !== artistId), artistId])}>Compare in Ticket Forecast</button>}
+    <details>
+      <summary>Forecast settings</summary>
+      <form className="mt-2 flex flex-wrap items-end gap-3 text-sm" onSubmit={event => {
+        event.preventDefault();
+        setOverride({ baseline: previewBody, body: JSON.stringify({ market: { ...context.market, population }, artist_id: artistId,
+          lineup_artist_ids: context.lineup.artist_ids, settings: { ...context.settings, artist_conversion: conversion / 100,
+            missing_reach_strength: prior / 100, overlap_strength: overlap / 100, reach_model: reachModel,
+            assumed_market_listener_share: marketShare / 100 } }) });
+        setRevision(value => value + 1);
+      }}>
+        <label>Market population<input className={input} type="number" min={1} max={100000000} required value={population} onChange={event => setPopulation(Number(event.target.value))} /></label>
+        <label>Artist conversion (%)<input className={input} type="number" step="any" min={0} max={100} required value={conversion} onChange={event => setConversion(Number(event.target.value))} /></label>
+        <label>Reach model<select className={input} value={reachModel} onChange={event => setReachModel(event.target.value as typeof reachModel)}>
+          <option value="adaptive">Adaptive reach</option><option value="fixed">Fixed reach</option><option value="legacy">Legacy reach</option>
+        </select></label>
+        <label>Assumed local share of worldwide listeners (%)<input className={input} type="number" step="any" min={0} max={100} required value={marketShare} onChange={event => setMarketShare(Number(event.target.value))} /></label>
+        <label>Reach with no audience counts (%)<input className={input} type="number" step="any" min={0} max={100} required value={prior} onChange={event => setPrior(Number(event.target.value))} /></label>
+        <label>Overlap strength (%)<input className={input} type="number" step="any" min={0} max={100} required value={overlap} onChange={event => setOverlap(Number(event.target.value))} /></label>
+        <button type="submit" className={action} disabled={loading}>Recalculate</button>
+      </form>
+    </details>
+  </section>;
+}
+
+const INTEL_SECTIONS: [string, string, string[]][] = [
+  ["Artist Overview", "identity", ["identity"]],
+  ["Audience Intelligence", "audience", ["audience"]],
+  ["Popularity and Momentum", "popularity", ["popularity", "momentum"]],
+  ["Romanian Market", "romania", ["romania"]],
+  ["Concert and Festival History", "history", ["history"]],
+  ["Performance Characteristics", "performance", ["performance"]],
+  ["Lineup Intelligence", "scheduling", ["scheduling"]],
+  ["Crowd Behavior", "crowd", ["crowd"]],
+];
+
+function IntelligenceSections({ profile }: { profile: ArtistProfile }) {
+  const intel = profile.intelligence;
+  if (!intel) return null;
+  const label = (text: string) => text.replaceAll("_", " ");
+  return <section className="mt-4 stack" aria-label="Artist intelligence">
+    {INTEL_SECTIONS.map(([title, key, categories]) => {
+      const facts = intel.facts.filter(fact => categories.includes(fact.category));
+      const history = key === "history" ? profile.market?.appearances ?? profile.appearances : [];
+      if (!facts.length && !history.length) return null;  // Hide empty categories instead of UNAVAILABLE rows.
+      return <details key={key} className="panel">
+        <summary className="font-medium">{title} <span className="muted text-sm">· {intel.completeness[categories[0]] ?? ""}</span></summary>
+        <ul className="mt-2 list-disc pl-5 text-sm">{facts.map((fact, index) =>
+          <li key={index}>{label(fact.attribute)} · {fact.value}
+            <span className="muted text-xs"> · {fact.scope}{fact.platform && ` · ${fact.platform}`}{fact.observed_on && ` · ${fact.observed_on}`}
+              {" "}· {fact.status} · {fact.basis}{fact.conflict && " · CONFLICT: sources disagree; excluded from calculations"} · <SourceLink source={fact.source} /></span>
+            {fact.evidence && <blockquote className="muted text-xs">{fact.evidence}</blockquote>}
+          </li>)}</ul>
+        {history.length > 0 && <AppearanceList items={history} />}
+        {key === "history" && <p className="muted text-xs">Festival-wide attendance is context only and is never attributed to the artist.</p>}
+      </details>;
+    })}
+    {intel.relationships.length > 0 && <details className="panel">
+      <summary className="font-medium">Related Artists <span className="muted text-sm">· {intel.completeness.relationships}</span></summary>
+      {(["collaboration", "joint_tour", "bandmate", "co_appearance", "provider_similarity", "measured_overlap", "shared_genre"] as const).map(kind => {
+        const items = intel.relationships.filter(item => item.kind === kind);
+        return items.length ? <div key={kind} className="mt-2 text-sm"><strong>{label(kind)}</strong>
+          <ul className="list-disc pl-5">{items.map((item, index) => <li key={index}>{item.name}
+            {item.shared_listener_percent != null && ` · ${item.shared_listener_percent}% of ${profile.name}'s listeners · ${item.platform} · ${item.period}`}
+            {item.source && <> · <SourceLink source={item.source} /></>}
+          </li>)}</ul></div> : null;
+      })}
     </details>}
+    <details className="panel">
+      <summary className="font-medium">Sources and Research Details</summary>
+      <ul className="list-disc pl-5 text-sm">{intel.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+      {profile.sources.length > 0 && <p className="text-sm">{profile.sources.map((source, index) =>
+        <span key={index}>{index > 0 && " · "}<SourceLink source={source} /></span>)}</p>}
+    </details>
   </section>;
 }
 
@@ -275,13 +324,8 @@ function Profile({ profile, impact, onCompare }: {
           onError={() => setUnavailableImage(profile.image?.url ?? null)} />
         <figcaption className="muted">{profile.image.credit} · {profile.image.rights}</figcaption>
       </figure>}
-      <h3 className="text-lg font-semibold">{profile.name} · Provider record {profile.profile_status}</h3>
-      <p className="text-sm text-slate-700">
-        {profile.id} · Provider origin country {profile.country ?? "unavailable"} (not audience geography) · Target {profile.target_country}
-      </p>
+      <h3 className="text-lg font-semibold">{profile.name}</h3>
       {profile.genres.length > 0 && <p className="mt-2 text-sm">Genres · {profile.genres.join(", ")}</p>}
-      {profile.subgenres.length > 0 && <p className="text-sm">Subgenres · {profile.subgenres.join(", ")}</p>}
-      {profile.tags.length > 0 && <p className="text-sm">Platform tags · {profile.tags.join(", ")}</p>}
       {!!profile.data_quality_warnings?.length && <section className="notice mt-3" aria-label="Data quality warnings">
         <h4>Data quality warnings</h4>
         <ul className="list-disc pl-5">{profile.data_quality_warnings.map((warning, index) =>
@@ -289,14 +333,17 @@ function Profile({ profile, impact, onCompare }: {
         )}</ul>
       </section>}
       {impact && <ImpactSection key={profile.id} artistId={profile.id} context={impact} onCompare={onCompare} />}
-      {market?.demand_potential && <DemandSection potential={market.demand_potential} signals={profile.research_signals ?? []} />}
-      <details className="mt-4">
-        <summary className="font-medium">Global audience and other markets</summary>
+      <IntelligenceSections profile={profile} />
+      {market?.demand_potential && <details className="mt-4">
+        <summary className="font-medium">Advanced Analysis · Demand Potential score and method</summary>
+        <DemandSection potential={market.demand_potential} signals={profile.research_signals ?? []} />
+      </details>}
+      {(records.length > 0 || profile.appearances.length > 0 || profile.similar_artists.length > 0) && <details className="mt-4">
+        <summary className="font-medium">Audience figures and evidence</summary>
       {profile.similar_artists.length > 0 && (
         <p className="text-sm">Similar artists · {profile.similar_artists.join(", ")}</p>
       )}
       {profile.appearances.length > 0 && <AppearanceList items={profile.appearances} />}
-      {!records.length && <p className="muted">Global audience metrics are unavailable.</p>}
       <dl className="mt-3 grid gap-2 sm:grid-cols-2">
         {records.filter(([, item]) => item.value !== null).map(([key, item]) => (
           <div className="rounded border border-slate-200 p-3 text-sm" key={key}>
@@ -327,20 +374,7 @@ function Profile({ profile, impact, onCompare }: {
           </div>
         ))}
       </dl>
-      </details>
-      {profile.sources.length > 0 && (
-        <ul className="mt-3 flex flex-wrap gap-x-4 text-sm" aria-label="Profile sources">
-          {profile.sources.map((source) => (
-            <li key={`${source.platform}-${source.url}-${source.label}`}>
-              {source.url ? (
-                <a className="underline" href={source.url} target="_blank" rel="noreferrer">
-                  {source.platform} · {source.label}
-                </a>
-              ) : source.label ?? source.platform}
-            </li>
-          ))}
-        </ul>
-      )}
+      </details>}
     </div>
   );
 }
@@ -374,9 +408,13 @@ function ResearchMeta({ result }: { result: ResearchResult }) {
   const usage = result.usage;
   const statusLabel = { ok: "OK", cached: "Cached", skipped: "Skipped", partial: "Partial", failed: "Failed",
     budget_blocked: "Budget limit", not_configured: "Not configured" } as const;
-  return <section className="panel mt-3 text-sm" aria-label="Research details">
+  return <details className="panel mt-3 text-sm">
+    <summary className="font-medium">Research diagnostics</summary>
     <p>
-      Mode {(result.mode ?? "quick").toUpperCase()} · {result.cached ? "Cached profile" : "Fresh research"}
+      {(result.mode ?? "quick").toUpperCase()} · Profile depth {(result.profile.intelligence?.depth ?? "quick").toUpperCase()}
+      {result.requested_depth && ` · Requested ${result.requested_depth.toUpperCase()}`}
+      {result.executed_depth && ` · Executed ${result.executed_depth.toUpperCase()}`}
+      {result.cached && " · Cached profile"}
       {result.researched_at && <> · Last researched <time dateTime={result.researched_at}>{new Date(result.researched_at).toLocaleString()}</time></>}
       {!!result.duration_ms && ` · ${(result.duration_ms / 1000).toFixed(1)} s`}
     </p>
@@ -388,7 +426,17 @@ function ResearchMeta({ result }: { result: ResearchResult }) {
     {!!result.providers?.length && <ul className="mt-1 list-disc pl-5" aria-label="Provider status">{result.providers.map((item, index) =>
       <li key={index}>{item.provider} · {statusLabel[item.status]}{item.detail && ` · ${item.detail}`}{item.duration_ms > 0 && ` · ${(item.duration_ms / 1000).toFixed(1)} s`}</li>
     )}</ul>}
-  </section>;
+    {result.diagnostics && <div className="mt-2">
+      <p>{result.diagnostics.retrieved_sources} retrieved sources · {result.diagnostics.outcome.replaceAll("_", " ")}</p>
+      <ul className="list-disc pl-5">
+        {Object.entries(result.diagnostics.extracted).filter(([, value]) => value > 0).map(([kind, value]) =>
+          <li key={kind}>{kind.replaceAll("_", " ")} · {result.diagnostics?.accepted[kind] ?? 0} of {value} accepted</li>)}
+        {Object.entries(result.diagnostics.rejected).map(([reason, value]) =>
+          <li key={reason}>{reason.replaceAll("_", " ")} · {value}</li>)}
+      </ul>
+    </div>}
+    {result.notices.map(note => <p key={note} className="mt-2">{note}</p>)}
+  </details>;
 }
 
 export function ArtistResearch({ onForecastArtist, festivalCountry, impactContext, onCompareLineup }: {
@@ -404,6 +452,7 @@ export function ArtistResearch({ onForecastArtist, festivalCountry, impactContex
   const [busy, setBusy] = useState("");
   const [sourceText, setSourceText] = useState("");
   const [mode, setMode] = useState<ResearchMode | null>(null);
+  const [depth, setDepth] = useState<"quick" | "standard" | "deep">("standard");
   const [spotifyUrl, setSpotifyUrl] = useState("");
   const [stages, setStages] = useState<string[]>([]);
   const [usage, setUsage] = useState<ResearchUsageSummary | null>(null);
@@ -422,7 +471,7 @@ export function ArtistResearch({ onForecastArtist, festivalCountry, impactContex
     setStages([]);
     if (!refresh) setProfile(null);
     try {
-      setProfile(await streamResearch({ country, mode: activeMode, source_urls: sourceUrls, ...body }, refresh,
+      setProfile(await streamResearch({ country, mode: activeMode, depth, source_urls: sourceUrls, ...body }, refresh,
         stage => setStages(previous => previous.includes(stage) ? previous : [...previous, stage])));
     } catch (problem) {
       if (problem instanceof ResearchError && problem.candidates.length) {
@@ -517,6 +566,14 @@ export function ArtistResearch({ onForecastArtist, festivalCountry, impactContex
             {MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
+        <label className="text-sm font-medium">
+          Research depth
+          <select className={input} value={depth} disabled={!!busy} onChange={event => setDepth(event.target.value as typeof depth)}>
+            <option value="quick">Quick · cached and structured only, $0</option>
+            <option value="standard">Standard · up to 4 searches, ≤ $0.10</option>
+            <option value="deep">Deep research · up to 10 searches, ≤ $0.25</option>
+          </select>
+        </label>
         <p className="muted flex-1 text-sm">{MODES.find(([value]) => value === activeMode)?.[2]}
           {usage && (usage.configured
             ? ` · OpenAI ${usage.model}: $${usage.spent_usd.toFixed(2)} of $${usage.budget_usd.toFixed(2)} budget used`
@@ -552,14 +609,15 @@ export function ArtistResearch({ onForecastArtist, festivalCountry, impactContex
       ) : <p className="mt-2 text-sm">No matching artists found.</p>)}
       {profile && (
         <>
-          <ResearchMeta result={profile} />
-          {profile.identity && <IdentityPanel identity={profile.identity} busy={!!busy} onConfirm={() => void confirmIdentity(profile)} />}
-          <Profile profile={profile.profile} onCompare={onCompareLineup && (ids => {
+          <Profile key={`${profile.profile.id}-${profile.researched_at}`} profile={profile.profile} onCompare={onCompareLineup && (ids => {
             onForecastArtist({ id: profile.profile.id, name: profile.profile.name,
               context: profile.profile.disambiguation ?? profile.profile.country, status: profile.profile.profile_status });
             onCompareLineup(ids);
           })} impact={impactContext && profile.profile.target_country === festivalCountry.toUpperCase() ? impactContext : null} />
-          {profile.notices.map((note) => <p key={note} className="mt-2 text-sm text-slate-600">{note}</p>)}
+          {profile.identity && <details className="mt-3"><summary>Artist identity and confirmation</summary>
+            <IdentityPanel identity={profile.identity} busy={!!busy} onConfirm={() => void confirmIdentity(profile)} />
+          </details>}
+          <ResearchMeta result={profile} />
           <div className="mt-3 flex items-center gap-3">
             <button type="button" className={action} disabled={!!busy} onClick={() => research(profile.profile.id, true)}>
               Refresh profile

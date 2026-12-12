@@ -90,6 +90,14 @@ def adaptive_reach(artist, market, settings):
         change = world[-1].value / world[0].value - 1
         add("momentum", math.tanh(3 * change), [world[0], world[-1]],
             f"Worldwide listeners changed {change:+.1%} between dated snapshots.")
+    if "momentum" not in found and artist.intelligence:
+        # A cited growth percentage (number literal in the quote) can stand in for dated snapshots.
+        growth = next((fact for fact in artist.intelligence.facts if fact.attribute == "listener_growth_percent"
+                       and fact.number is not None and not fact.conflict), None)
+        if growth is not None:
+            found["momentum"] = (math.tanh(3 * growth.number / 100), round(RELIABILITY[growth.status] * 0.8, 3),
+                                 f"Cited growth {growth.number:+.1f}% ({growth.platform or 'platform not stated'}, "
+                                 f"{growth.observed_on or 'date not stated'}).", [growth.source], growth.status)
     market_info = artist.market
     comparables = market_info.demand_potential.comparable_artists if market_info and market_info.demand_potential else []
     if comparables:

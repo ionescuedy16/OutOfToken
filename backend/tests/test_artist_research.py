@@ -80,11 +80,11 @@ class ResearchTests(TestCase):
     def test_metadata_uses_selected_mbid_and_lastfm_preserves_source_fields(self):
         def handler(request):
             if request.url.host == "musicbrainz.org":
-                self.assertEqual(request.url.params["inc"], "url-rels")
+                self.assertEqual(request.url.params["inc"], "url-rels+aliases")
                 return httpx.Response(200, json={"name": "Same Name", "id": MBID, "country": "GB", "relations": [
                     {"type": "official homepage", "url": {"resource": "https://same.example/"}},
                     {"type": "wikidata", "url": {"resource": "https://www.wikidata.org/wiki/Q123"}},
-                ]})
+                ], "aliases": [{"name": "A Stage Name", "type": "Artist name"}, {"name": "Search Only", "type": "Search hint"}]})
             self.assertEqual(request.url.params["mbid"], MBID)
             return httpx.Response(200, json={"artist": {
                 "mbid": MBID, "url": "https://www.last.fm/music/Same+Name",
@@ -98,6 +98,7 @@ class ResearchTests(TestCase):
         self.assertEqual(profile.country, "GB")
         self.assertEqual(profile.target_country, "RO")
         self.assertEqual(profile.identifiers["wikidata"], "Q123")
+        self.assertEqual(profile.intelligence.aliases, ["A Stage Name"])
         item = profile.metrics["lastfm_listeners"]
         self.assertIsInstance(item, ArtistEvidence)
         self.assertEqual(item.value, 12345)
@@ -705,11 +706,25 @@ class SoundchartsTests(TestCase):
                                 starts_on=date(2026, 7, 1), ends_on=date(2026, 7, 3), population=500000)
         reach = artist_reach(profile, market, ForecastSettings(),
                              distributions(profile, "geographic_audience_share", market.forecast_date))
-        # No national count is inferred from covered cities; adaptive reach only adjusts the prior.
+        # A compatible city can anchor a scenario. The country plot cannot supply national reach.
         self.assertIsNone(reach.estimated_local_listeners)
-        self.assertNotEqual(reach.evidence_level, "measured_local")
+        self.assertEqual((reach.audience_basis, reach.modeled_market_audience), ("city_proxy", 400_000))
         # The token is exchanged once and reused across subsequent calls.
         self.assertEqual(sum(1 for call in self.calls if call.url.path == "/oauth/token"), 1)
+
+    def test_listener_history_uses_existing_request_and_keeps_momentum_as_context(self):
+        handler = soundcharts_handler(local=lambda: httpx.Response(200, json={"items": [
+            {"date": "2026-01-10", "value": 50_000}, {"date": "2026-01-02", "value": 40_000},
+            {"date": "2026-01-01", "value": 42_000}, {"date": "2026-01-01", "value": 44_000},
+        ]}))
+        service = self.service(handler)
+        with patch("backend.providers.http.time.sleep"):
+            result = service.research(ResearchRequest(artist_id=f"sc:{SC_UUID}", country="RO", mode="quick"))
+        self.assertNotIn("soundcharts_spotify_history_2026-01-01", result.profile.metrics)
+        self.assertEqual(result.profile.metrics["soundcharts_spotify_history_2026-01-02"].value, 40_000)
+        growth, = [fact for fact in result.profile.intelligence.facts if fact.attribute == "listener_growth_percent"]
+        self.assertEqual((growth.number, growth.observed_on, growth.usage), (25, "2026-01-10", ["forecast_context"]))
+        self.assertEqual(sum(call.url.path.endswith("/streaming/spotify") for call in self.calls), 1)
 
     def test_no_secret_is_exposed_in_profile(self):
         provider = self.provider(soundcharts_handler())

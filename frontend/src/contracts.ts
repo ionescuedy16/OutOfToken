@@ -19,6 +19,7 @@ export interface ArtistEvidence extends DataObservation {
   metric: string;
   geographic_scope: string;
   period: string | null;
+  observed_on?: string | null;
   evidence_excerpt: string | null;
   confidence_explanation: string;
   provider_measurement?: {
@@ -93,6 +94,11 @@ export interface ResearchResult {
   cached: boolean;
   notices: string[];
   mode?: ResearchMode;
+  depth?: "quick" | "standard" | "deep";
+  requested_depth?: "quick" | "standard" | "deep" | null;
+  executed_depth?: "quick" | "standard" | "deep" | null;
+  diagnostics?: { retrieved_sources: number; extracted: Record<string, number>; accepted: Record<string, number>;
+    rejected: Record<string, number>; outcome: string } | null;
   researched_at?: string | null;
   duration_ms?: number;
   providers?: ProviderStatus[];
@@ -128,8 +134,39 @@ export interface ArtistProfile {
   similar_artists: string[];
   appearances: EventAppearance[];
   research_signals?: { kind: string; claim: string; source: DataSource; status: DataStatus }[];
+  intelligence?: ArtistIntelligence | null;
   market?: ArtistMarket | null;
   data_quality_warnings?: { code: string; message: string }[];
+}
+
+export interface IntelligenceFact {
+  category: string;
+  attribute: string;
+  value: string;
+  number: number | null;
+  unit: string | null;
+  scope: string;
+  platform: string | null;
+  observed_on: string | null;
+  source: DataSource;
+  status: DataStatus;
+  basis: "measured" | "documented" | "proxy" | "assumption";
+  evidence: string | null;
+  usage: string[];
+  retrieved_at: string | null;
+  conflict: boolean;
+}
+
+export interface ArtistIntelligence {
+  depth: "quick" | "standard" | "deep";
+  aliases: string[];
+  links: DataSource[];
+  facts: IntelligenceFact[];
+  relationships: { name: string; kind: string; status: DataStatus; source: DataSource | null; evidence: string | null;
+    shared_listener_percent?: number | null; platform?: string | null; period?: string | null }[];
+  completeness: Record<string, string>;
+  stale_categories: string[];
+  limitations: string[];
 }
 
 export interface ArtistMarket {

@@ -12,7 +12,7 @@ from backend.models.contracts import DataSource, DataStatus
 from backend.models.forecast import ArtistImpactRequest, FestivalMarket, ForecastRequest, ForecastSettings
 from backend.providers.artists import observation
 from backend.services.adaptive_reach import global_contribution
-from backend.services.forecast_evidence import artist_reach
+from backend.services.forecast_evidence import artist_reach, distributions
 from backend.services.forecast_service import ForecastService
 from backend.services.festival_state import FestivalStore
 from backend.tests.test_artist_impact import IDS, FakeResearch, evidence, profile
@@ -37,7 +37,8 @@ def fixtures():
         profile("Nicki Minaj", rap, [("w", evidence("platform_listeners", 44_816_759, WORLD, "provider_reported"))]),
         profile("Ice Spice", rap, [("w", evidence("platform_listeners", 10_999_565, WORLD, "provider_reported"))]),
         profile("Doja Cat", rap, [("w", evidence("platform_listeners", 56_929_227, WORLD, "provider_reported"))]),
-        profile("Local Hero", rap, [("w", evidence("platform_listeners", 800_000, WORLD, "provider_reported")), chart(1)]),
+        profile("Local Hero", rap, [("w", evidence("platform_listeners", 800_000, WORLD, "provider_reported")),
+                                    ("ro", evidence("local_listener_reach", 160_000, "streaming_listeners:RO")), chart(1)]),
         profile("Weak Act", rap, [("w", evidence("platform_listeners", 3_000_000, WORLD, "provider_reported"))]),
         profile("Travis Scott", ["hip hop", "trap"]),
         profile("Wiz Khalifa", rap, [("ro", evidence("local_listener_reach", 400_000, "streaming_listeners:RO")),
@@ -74,17 +75,19 @@ class AdaptiveReachTests(TestCase):
         self.assertNotEqual(nicki.reach_strength, doja.reach_strength)
         self.assertGreater(doja.reach_strength, nicki.reach_strength)
         self.assertGreater(nicki.reach_strength, ice.reach_strength)
-        self.assertTrue(0.35 < doja.reach_strength < 0.5)  # Positive but bounded indirect adjustment.
+        self.assertAlmostEqual(doja.reach_strength, 56_929_227 * 0.0025 / MARKET.population)
+        self.assertIsNone(doja.estimated_local_listeners)
+        self.assertEqual(doja.audience_basis, "world_share_scenario")
         self.assertEqual(nicki.evidence_level, "globally_informed")
         self.assertNotEqual(self.impact("Nicki Minaj").scenarios[1].additional_tickets_sold,
                             self.impact("Doja Cat").scenarios[1].additional_tickets_sold)
 
     def test_local_evidence_beats_global_size_and_measured_reach_takes_precedence(self):
         self.assertGreater(self.reach("Local Hero").reach_strength, self.reach("Doja Cat").reach_strength)
-        self.assertEqual(self.reach("Local Hero").evidence_level, "partial_local")
+        self.assertEqual(self.reach("Local Hero").audience_basis, "national")
         wiz = self.reach("Wiz Khalifa")
         self.assertEqual((wiz.evidence_level, wiz.estimated_local_listeners), ("measured_local", 400_000))
-        self.assertAlmostEqual(wiz.reach_strength, 400_000 / (400_000 + 0.3 * 360_000))
+        self.assertEqual(wiz.reach_strength, 1.0)
 
     def test_contradictions_missing_data_and_fixed_mode_fall_back_to_prior(self):
         ian, travis = self.reach("Ian"), self.reach("Travis Scott")
@@ -92,15 +95,16 @@ class AdaptiveReachTests(TestCase):
         self.assertEqual(travis.reach_strength, 0.35)  # No history in fixture: no penalty, no adjustment.
         fixed = self.reach("Doja Cat", reach_model="fixed")
         self.assertEqual((fixed.reach_strength, fixed.evidence_level), (0.35, "prior"))
-        self.assertEqual(self.reach("Doja Cat", adaptive_strength=0).reach_strength, 0.35)
-        festival = {item.factor: item for item in self.reach("Doja Cat").adjustments}["festival_compatibility"]
+        self.assertEqual(self.reach("Doja Cat", reach_model="legacy", adaptive_strength=0).reach_strength, 0.35)
+        festival = {item.factor: item for item in self.reach("Doja Cat", reach_model="legacy").adjustments}["festival_compatibility"]
         self.assertEqual((festival.weight, festival.logit_shift), (0.0, 0.0))  # Genre already in segment preferences.
 
     def test_weak_evidence_widens_range_and_prior_still_matters(self):
         weak, local = self.impact("Weak Act"), self.impact("Wiz Khalifa")
-        self.assertGreater(weak.scenario_spread_used, local.scenario_spread_used)
-        self.assertLess(abs(self.reach("Weak Act").reach_strength - 0.35), 0.05)  # Shrinks toward the prior.
-        low, high = self.impact("Doja Cat", missing_reach_strength=0.2), self.impact("Doja Cat", missing_reach_strength=0.5)
+        self.assertEqual(weak.scenarios[0].additional_ticket_demand, 0)
+        self.assertGreater(local.scenarios[0].additional_ticket_demand, 0)
+        self.assertLess(self.reach("Weak Act").reach_strength, 0.03)
+        low, high = self.impact("Doja Cat", assumed_market_listener_share=0.001), self.impact("Doja Cat", assumed_market_listener_share=0.004)
         self.assertLess(low.scenarios[1].additional_ticket_demand, high.scenarios[1].additional_ticket_demand)
 
     def test_overlap_inventory_and_impact_forecast_consistency(self):
@@ -118,3 +122,64 @@ class AdaptiveReachTests(TestCase):
         self.assertAlmostEqual(result.scenarios[1].additional_ticket_demand, delta, delta=0.1)
         reach = next(item for item in forecast.local_reach if item.artist_id == IDS["Doja Cat"])
         self.assertEqual(reach.reach_strength, self.reach("Doja Cat").reach_strength)
+
+    def test_city_uses_a_compatible_snapshot_and_never_promotes_covered_country_total(self):
+        act = profile("Local Hero", ["rap"], [
+            ("w", evidence("platform_listeners", 180_468, WORLD, "consistent")),
+            ("city", evidence("city_listener_reach", 38_729, "streaming_listeners:RO:Bucharest", "consistent")),
+            ("covered", evidence("covered_city_listener_reach", 148_468, "streaming_listeners:RO", "consistent")),
+        ])
+        newer = evidence("platform_listeners", 192_000, WORLD, "provider_reported")
+        newer.timestamp = datetime(2026, 12, 4, tzinfo=UTC)
+        act.metrics["newer"] = newer
+        reach = artist_reach(act, MARKET, ForecastSettings(), {})
+        self.assertIsNone(reach.estimated_local_listeners)
+        self.assertEqual((reach.audience_basis, reach.modeled_market_audience), ("city_proxy", 38_729))
+        act.metrics["city"].provider_measurement.check = "conflict"
+        reach = artist_reach(act, MARKET, ForecastSettings(), {})
+        self.assertEqual((reach.audience_basis, reach.modeled_market_audience), ("world_share_scenario", 480))
+
+    def test_share_needs_matching_source_platform_and_measurement_date(self):
+        observed_on = date(2026, 12, 1)
+        world = evidence("platform_listeners", 200_000, WORLD)
+        world.observed_on = observed_on
+        share = evidence("geographic_audience_share", 12.5, "streaming_listeners:RO")
+        share.unit, share.observed_on = "percent", observed_on
+        act = profile("Local Hero", ["rap"], [("w", world), ("s", share)])
+        geo = distributions(act, "geographic_audience_share", MARKET.forecast_date)
+        reach = artist_reach(act, MARKET, ForecastSettings(), geo)
+        self.assertEqual((reach.audience_basis, reach.estimated_local_listeners), ("matched_share", 25_000))
+        share.observed_on = date(2026, 12, 2)
+        geo = distributions(act, "geographic_audience_share", MARKET.forecast_date)
+        self.assertIsNone(artist_reach(act, MARKET, ForecastSettings(), geo).estimated_local_listeners)
+
+    def test_age_evidence_redistributes_segment_interest_without_creating_reach(self):
+        from backend.services.ticket_forecast import DemandModel
+
+        act = self.research.profiles[IDS["Local Hero"]].model_copy(deep=True)
+        age = evidence("age_demographic_share", 100, "streaming_listeners:RO:18-24")
+        age.unit = "percent"
+        age.evidence_excerpt = "100% of local listeners are 18-24"
+        request = ForecastRequest(market=MARKET, settings=ForecastSettings(samples=0), lineups=[
+            {"name": "A", "artist_ids": []}, {"name": "B", "artist_ids": [act.id]},
+        ])
+        baseline = DemandModel(request, [act], [], 0, 70_000)
+        act.metrics["age"] = age
+        segmented = DemandModel(request, [act], [], 0, 70_000)
+        propensity = segmented.artist_interest[:, 0] / segmented.audience.preferences[:, 0]
+        self.assertAlmostEqual(segmented.audience.population @ propensity, 160_000, places=4)
+        self.assertNotEqual(list(segmented.artist_interest[:, 0]), list(baseline.artist_interest[:, 0]))
+
+    def test_inconsistent_national_subset_and_undated_web_figures_are_excluded(self):
+        act = profile("Local Hero", ["rap"], [
+            ("w", evidence("platform_listeners", 100_000, WORLD, "provider_reported")),
+            ("local", evidence("local_listener_reach", 150_000, "streaming_listeners:RO", "consistent")),
+        ])
+        reach = artist_reach(act, MARKET, ForecastSettings(), {})
+        self.assertEqual((reach.estimated_local_listeners, reach.audience_basis), (None, "prior"))
+        self.assertEqual(act.metrics["local"].value, 150_000)
+        act.metrics["local"].validation_status = "cited_quote"
+        act.metrics["local"].value = 50_000
+        reach = artist_reach(act, MARKET, ForecastSettings(), {})
+        self.assertEqual(reach.audience_basis, "world_share_scenario")
+        self.assertIsNone(reach.estimated_local_listeners)

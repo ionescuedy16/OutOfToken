@@ -282,6 +282,8 @@ class SoundchartsProvider:
             artist.metrics["soundcharts_platform_listeners"] = self._worldwide(
                 latest, source, total_path, "provider_reported",
             )
+            if total_path == path:
+                self._apply_listener_history(artist, snapshots, latest, source, path)
         target = artist.target_country
         geographic = next((item for item in snapshots if item.get("countryPlots") or item.get("cityPlots")), {})
         if not geographic:
@@ -371,6 +373,24 @@ class SoundchartsProvider:
                 timestamp=observed,
             )
             artist.metrics[key] = annotate(item, row, "items[].cityPlots[].value")
+
+    @staticmethod
+    def _apply_listener_history(artist, snapshots, latest, source, path):
+        """Retain dated single-platform snapshots for trend analysis using the existing request."""
+        latest_date = _parse_date(latest["date"]).date()
+        by_date = {}
+        for row in snapshots:
+            observed = _parse_date(row["date"]).date()
+            if observed >= latest_date:
+                continue
+            by_date.setdefault(observed, []).append(row)
+        for observed, rows in by_date.items():
+            counts = {_as_count(row.get("value")) for row in rows}
+            if None in counts or len(counts) != 1 or any(row.get("countryPlots") or row.get("cityPlots") for row in rows):
+                continue
+            item = SoundchartsProvider._worldwide(rows[0], source, path, "provider_reported")
+            item.metric = "platform_listeners_history"
+            artist.metrics[f"soundcharts_spotify_history_{observed}"] = item
 
     @staticmethod
     def _worldwide(row, source, path, check):

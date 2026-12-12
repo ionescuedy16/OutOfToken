@@ -10,9 +10,10 @@ import time
 
 from backend.models.contracts import ArtistEvidence, ArtistProfile, DataSource, DataStatus, HistoricalEvent
 from backend.models.research import (
-    ArtistSearch, METRIC_UNITS, ProviderStatus, ResearchRequest, ResearchResult, ResearchUsage,
+    ArtistSearch, METRIC_UNITS, ProviderStatus, ResearchDiagnostics, ResearchRequest, ResearchResult, ResearchUsage,
 )
 from backend.providers.openai_research import build_openai_research, identity_evidence
+from backend.services.artist_intelligence import build_intelligence
 from backend.services.identity import IdentityStore, assess_identity, spotify_artist_id
 from backend.services.research_budget import BudgetExceeded
 from backend.providers.artists import (
@@ -32,6 +33,7 @@ from backend.services.research_store import ResearchStore
 ROOT = Path(__file__).resolve().parents[2]
 PROFILE_TTL = 3600
 MODES = ("quick", "ai", "hybrid", "local")
+DEPTH_RANK = {"quick": 0, "standard": 1, "deep": 2}
 STAGES = {
     "identify": "Identifying artist", "provider": "Retrieving Soundcharts data",
     "history": "Checking historical records", "research": "Researching Romanian audience",
@@ -47,7 +49,9 @@ def research_gaps(artist, archive_rows):
     """Local-market questions the structured providers left open, Romania-first."""
     country = artist.target_country or "RO"
     usable = [item for item in artist.metrics.values() if isinstance(item, ArtistEvidence) and item.value is not None
-              and (item.provider_measurement is None or item.provider_measurement.check == "consistent")]
+              and (item.provider_measurement is None or item.provider_measurement.check == "consistent"
+                   or item.metric == "platform_listeners" and item.geographic_scope == "streaming_listeners:WORLD"
+                   and item.provider_measurement.check == "provider_reported")]
 
     def has(metric, scope_prefix):
         return any(item.metric == metric and item.geographic_scope.startswith(scope_prefix) for item in usable)
@@ -66,6 +70,12 @@ def research_gaps(artist, archive_rows):
         gaps.append(f"reported attendance, tickets sold and venue capacity for this artist's own {country} shows")
     if not artist.genres:
         gaps.append("genres and related local artists")
+    if not has("platform_listeners", "streaming_listeners:WORLD"):
+        gaps.append("dated worldwide monthly listeners for one streaming platform")
+    if not has("age_demographic_share", f"streaming_listeners:{country}:"):
+        gaps.append(f"documented listener demographics and audience geography for {country}")
+    if not artist.intelligence or not artist.intelligence.facts:
+        gaps.append("recent release and audience growth evidence; live format, set times and documented artist relationships")
     return gaps
 
 
@@ -80,7 +90,8 @@ class ResearchBusy(Exception):
 
 class ArtistResearchService:
     def __init__(self, store, musicbrainz, demo, manual, enrichers=(), web=None, soundcharts=None,
-                 history=None, market_csv=None, openai=None, default_mode="hybrid"):
+                 history=None, market_csv=None, openai=None, default_mode="hybrid", default_depth="standard"):
+        self.default_depth = default_depth if default_depth in {"quick", "standard", "deep"} else "standard"
         self.openai = openai
         self.default_mode = default_mode if default_mode in MODES else "hybrid"
         self.identities = IdentityStore(store)
@@ -173,7 +184,9 @@ class ArtistResearchService:
         if not data:
             return None
         result = ResearchResult.model_validate({**data, "cached": True})
-        self.attach_market(result.profile)
+        profile_depth = (result.profile.intelligence.depth if result.requested_depth and result.profile.intelligence else
+                         result.depth if result.usage or result.mode == "local" else "quick")
+        self.attach_market(result.profile, depth=profile_depth)
         return result
 
     @staticmethod
@@ -221,13 +234,21 @@ class ArtistResearchService:
     def _research(self, request, refresh, emit):
         started = time.monotonic()
         mode = request.mode or self.default_mode
+        requested_depth = request.depth or self.default_depth
+        depth = "quick" if mode == "quick" else requested_depth
+        if depth == "quick" and mode in {"ai", "hybrid"}:
+            mode = "quick"  # QUICK depth never spends AI budget.
         artist_id = self._resolve(request, emit)
         key = self.profile_key(artist_id, request.country)
         source_urls = [str(url) for url in request.source_urls]
         with self.locks[hash(("profile", key)) % len(self.locks)]:
             # New organizer URLs always trigger a fresh run; page and extraction caches still apply.
             if not refresh and not source_urls and (previous := self.cached(artist_id, request.country)) \
-                    and self._reusable(previous.mode, mode):
+                    and self._reusable(previous.mode, mode) \
+                    and DEPTH_RANK.get(previous.depth, 1) >= DEPTH_RANK[depth] \
+                    and (mode not in {"ai", "hybrid"} or self.openai is None or previous.diagnostics is not None):
+                previous.requested_depth = requested_depth
+                previous.executed_depth = None  # The profile retains the depth of the cached evidence.
                 previous.providers = [ProviderStatus(
                     stage="build", provider="SQLite cache", status="cached",
                     detail=f"Profile from {previous.mode.upper()} research at "
@@ -263,7 +284,7 @@ class ArtistResearchService:
                 artist.identifiers.setdefault("spotify", spotify)
             if self.soundcharts is None and prefix != "sc" and mode != "local" and artist.profile_status != DataStatus.DEMO:
                 record("provider", "Soundcharts", "not_configured", "Set CROWDOS_SOUNDCHARTS_APPROVED and credentials")
-            usage, identity = None, None
+            usage, identity, diagnostics, executed_depth = None, None, None, "quick"
             if artist.profile_status == DataStatus.DEMO:
                 if source_urls:
                     notices.append("Source URLs are not used for demo artists.")
@@ -286,39 +307,45 @@ class ArtistResearchService:
                 else:
                     record("history", "Romanian festival archive", "ok", "No archive listings for this name", since)
                 if mode in {"ai", "hybrid"}:
-                    artist, usage, identity = self._openai_research(
-                        artist, mode, refresh, listed, archive_rows, identity, record, notices, emit)
+                    artist, usage, identity, diagnostics = self._openai_research(
+                        artist, mode, refresh, listed, archive_rows, identity, record, notices, emit, depth)
+                    if usage and not usage.cached:
+                        executed_depth = depth
                 elif mode == "local":
                     artist, more = self._local_research(artist, refresh, source_urls, record, emit)
                     notices += more
+                    if any(stage.stage == "research" and stage.status == "ok" for stage in stages):
+                        executed_depth = depth
                 if source_urls and mode != "local":
                     notices.append("Source URLs are used by LOCAL mode only.")
             emit({"type": "stage", "stage": "validate", "label": STAGES["validate"]})
             self._label_validation(artist)
             emit({"type": "stage", "stage": "build", "label": STAGES["build"]})
             self._fill_missing(artist)
+            self.attach_market(artist, depth=depth if usage else executed_depth)
             result = ResearchResult(
-                profile=artist, cached=False, notices=list(dict.fromkeys(notices)), mode=mode,
+                profile=artist, cached=False, notices=list(dict.fromkeys(notices)), mode=mode, depth=depth,
                 researched_at=datetime.now(UTC), duration_ms=int((time.monotonic() - started) * 1000),
-                providers=stages, usage=usage, identity=identity,
+                providers=stages, usage=usage, identity=identity, diagnostics=diagnostics,
+                requested_depth=requested_depth, executed_depth=executed_depth,
             )
-            degraded = any(item.status in {"failed", "budget_blocked"} for item in stages) or any(
-                "unavailable" in notice for notice in notices)
+            degraded = (any(item.status in {"failed", "budget_blocked"} for item in stages)
+                        or any("unavailable" in notice for notice in notices)
+                        or diagnostics is not None and diagnostics.outcome in {"incomplete", "invalid_output"})
             self.store.put("artist_profile", key, result.model_dump(mode="json"), ttl=300 if degraded else PROFILE_TTL)
-            self.attach_market(artist)
             return result
 
-    def _openai_research(self, artist, mode, refresh, listed, archive_rows, identity, record, notices, emit):
+    def _openai_research(self, artist, mode, refresh, listed, archive_rows, identity, record, notices, emit, depth="standard"):
         if self.openai is None:
             record("research", "OpenAI web search", "not_configured", "Set OPENAI_API_KEY to enable cited web research")
             notices.append("OpenAI research is not configured; showing Soundcharts and archive evidence only.")
-            return artist, None, identity
+            return artist, None, identity, None
         gaps = research_gaps(artist, archive_rows)
         if identity.status == "uncertain":
             gaps.append("identity confirmation")
-        if mode == "hybrid" and not gaps:
+        if mode == "hybrid" and not gaps and depth != "deep":
             record("research", "OpenAI web search", "skipped", "Structured sources already cover the local market")
-            return artist, None, identity
+            return artist, None, identity, None
         emit({"type": "stage", "stage": "research", "label": STAGES["research"]
               if artist.target_country == "RO" else f"Researching {artist.target_country} audience"})
         context = {
@@ -327,20 +354,31 @@ class ArtistResearchService:
                 "(may or may not be this artist)" for item in listed][:3] + [
                 f"{row.name} {row.edition_year} lineup lists this artist" for row in archive_rows][:8],
             "known_data_quality_warnings": [warning.message[:200] for warning in artist.data_quality_warnings][:4],
+            "available_provider_evidence": [
+                {"metric": item.metric, "value": item.value, "scope": item.geographic_scope, "period": item.period,
+                 "platform": item.source.platform, "observed_on": item.timestamp.date().isoformat()}
+                for item in artist.metrics.values() if isinstance(item, ArtistEvidence) and item.value is not None
+                and item.metric in {"platform_listeners", "local_listener_reach", "covered_city_listener_reach", "chart_position"}
+                and (item.provider_measurement is None or item.provider_measurement.check in {"consistent", "provider_reported"})
+            ][:16],
         }
         since = time.monotonic()
         try:
-            answer, urls, entry, cached = self.openai.research(artist, gaps, context, refresh=refresh)
+            answer, urls, entry, cached = self.openai.research(artist, gaps, context, refresh=refresh, depth=depth)
         except BudgetExceeded as error:
             record("research", "OpenAI web search", "budget_blocked", str(error), since)
             notices.append(f"OpenAI research skipped: {error}.")
-            return artist, None, identity
+            return artist, None, identity, None
         except ProviderError as error:
             record("research", "OpenAI web search", "failed", str(error), since)
             notices.append(f"OpenAI research is temporarily unavailable: {error}. Partial results are shown.")
-            return artist, None, identity
+            return artist, None, identity, None
         enriched = artist.model_copy(deep=True)
-        accepted, warnings = self.openai.apply(enriched, answer, urls)
+        extracted = {key: len(getattr(answer, key)) for key in ("observations", "facts", "relationships", "labels", "appearances", "demand_signals")}
+        diagnostics = ResearchDiagnostics(retrieved_sources=len(urls), extracted=extracted, outcome="no_candidates")
+        if entry.get("invalid_rows"):
+            diagnostics.rejected["invalid_schema_items"] = entry["invalid_rows"]
+        _, warnings = self.openai.apply(enriched, answer, urls, diagnostics=diagnostics)
         enriched.data_quality_warnings += [item for item in warnings if item not in enriched.data_quality_warnings]
         verdict, claims = identity_evidence(answer, urls)
         identity = assess_identity(enriched, self.history, self.identities, ai_verdict=verdict, ai_claims=claims)
@@ -348,10 +386,17 @@ class ArtistResearchService:
             notices.append("Cited sources describe a different artist with this name. AI findings were not merged.")
             artist.data_quality_warnings += [item for item in enriched.data_quality_warnings
                                              if item not in artist.data_quality_warnings]
+            diagnostics.rejected["identity_conflict"] = sum(diagnostics.accepted.values())
+            diagnostics.accepted = {key: 0 for key in diagnostics.accepted}
+            diagnostics.outcome = "identity_conflict"
         else:
             artist = enriched
-        kept = sum(1 for key in artist.metrics if key.startswith("openai_"))
-        rejected = len(answer.observations) - kept
+            if entry.get("status") in {"incomplete", "invalid_output"}:
+                diagnostics.outcome = entry["status"]
+            elif any(diagnostics.accepted.values()):
+                diagnostics.outcome = "accepted"
+            elif any(extracted.values()):
+                diagnostics.outcome = "no_accepted_evidence"
         totals = self.openai.ledger.totals()
         usage = ResearchUsage(
             model=entry.get("model", self.openai.model), requests=0 if cached else 1,
@@ -360,12 +405,17 @@ class ArtistResearchService:
             estimated_cost_usd=0 if cached else entry.get("cost_usd", 0), budget_usd=self.openai.ledger.budget_usd,
             spent_usd=totals["spent_usd"], cached=cached,
         )
-        record("research", "OpenAI web search", "cached" if cached else "ok" if accepted or not answer.observations else "partial",
-               f"{entry.get('web_searches', 0)} searches · {len(urls)} cited URLs · {kept} figures kept, "
-               f"{max(0, rejected)} rejected by validation · {len(answer.not_found)} not found", since)
+        provider_status = ("cached" if cached else "ok" if diagnostics.outcome == "accepted" else
+                           "failed" if diagnostics.outcome in {"incomplete", "invalid_output"}
+                           and not any(diagnostics.accepted.values()) else "partial")
+        record("research", "OpenAI web search", provider_status,
+               f"{depth.upper()} · {len(urls)} retrieved sources · {sum(extracted.values())} candidates · "
+               f"{sum(diagnostics.accepted.values())} accepted · {diagnostics.outcome.replace('_', ' ')}", since)
+        if provider_status == "failed":
+            notices.append("OpenAI returned incomplete or invalid structured research. Partial results are shown.")
         if answer.not_found:
             notices.append("Not found in cited sources: " + "; ".join(item[:80] for item in answer.not_found[:6]) + ".")
-        return artist, usage, identity
+        return artist, usage, identity, diagnostics
 
     @staticmethod
     def _label_validation(artist):
@@ -383,11 +433,12 @@ class ArtistResearchService:
             else:
                 item.validation_status = "provider_unpaired"
 
-    def attach_market(self, artist):
+    def attach_market(self, artist, *, depth=None):
         if artist.profile_status != DataStatus.DEMO:
             artist.metrics.update(dict(imported_market_metrics(self.market_csv, artist)))
         events = [HistoricalEvent.model_validate(item) for item in self.store.list("historical_event", limit=1000)]
         artist.market = build_market(artist, self.history, events, datetime.now(UTC).date())
+        build_intelligence(artist, depth=depth)
 
     def _enrich(self, artist, refresh, source_urls=()):
         """Structured enrichment plus the LOCAL pipeline (kept for existing callers and tests)."""
@@ -484,6 +535,7 @@ def build_artist_service(store: ResearchStore):
         store, MusicBrainzProvider(http), LocalDatasetProvider(ROOT / "data" / "artist_demo.json"),
         ManualInputProvider(store), enrichers, build_web_research(http, store), soundcharts,
         history=history, market_csv=market_csv, openai=build_openai_research(store), default_mode=mode,
+        default_depth=os.getenv("CROWDOS_RESEARCH_DEPTH", "standard").strip().lower() or "standard",
     )
 
 

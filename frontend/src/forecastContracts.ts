@@ -22,7 +22,8 @@ export interface ForecastSettings {
   baseline_conversion: number;
   artist_conversion: number;
   missing_reach_strength: number;
-  reach_model?: "adaptive" | "fixed";
+  reach_model?: "adaptive" | "fixed" | "legacy";
+  assumed_market_listener_share?: number;
   adaptive_strength?: number;
   reference_listeners?: number;
   overlap_strength: number;

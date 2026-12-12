@@ -72,7 +72,7 @@ class MusicBrainzProvider:
         mbid = musicbrainz_id(artist_id.removeprefix("mb:"))
         data = self.http.get_json(
             f"{self.endpoint}/{mbid}", key="musicbrainz.org",
-            params={"fmt": "json", "inc": "url-rels"},
+            params={"fmt": "json", "inc": "url-rels+aliases"},
         )
         identity = self.candidate(data)
         if identity.id != artist_id:
@@ -84,7 +84,14 @@ class MusicBrainzProvider:
             if relation.get("type") == "wikidata" and match:
                 identity.identifiers["wikidata"] = match[1]
                 break
-        return profile_from_candidate(identity, target_country)
+        artist = profile_from_candidate(identity, target_country)
+        from backend.models.contracts import ArtistIntelligence
+        aliases = unique_strings(row["name"] for row in data.get("aliases") or [] if isinstance(row, dict)
+                                 and row.get("type") == "Artist name" and isinstance(row.get("name"), str)
+                                 and len(row["name"].strip()) >= 4 and normalize(row["name"]) != normalize(artist.name))
+        if aliases:
+            artist.intelligence = ArtistIntelligence(aliases=aliases[:15])
+        return artist
 
 
 class LastFMProvider:

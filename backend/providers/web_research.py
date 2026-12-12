@@ -39,6 +39,7 @@ class ExtractedObservation(Contract):
     url: str
     excerpt: str
     confidence_explanation: str
+    observed_on: date | None = None
 
 
 class ExtractedLabels(Contract):
@@ -73,6 +74,7 @@ class PageObservation(Contract):
     platform: Short
     geographic_scope: Short
     period: Short
+    observed_on: date | None = None
     excerpt: Short
 
 
@@ -162,7 +164,7 @@ COUNTRY_TERMS = {
     "AU": ("australia",), "TR": ("turkey", "turcia"), "UA": ("ukraine", "ucraina"),
 }
 POPULATION_TERMS = (
-    ("streaming_listeners", ("listener", "ascultator", "stream", "spotify", "ascultari")),
+    ("streaming_listeners", ("listener", "ascultator")),
     ("social_followers", ("follower", "urmaritor")),
     ("ticket_buyers", ("ticket buyer", "cumparatori de bilete", "cumparatorii de bilete")),
 )
@@ -196,6 +198,13 @@ EVENT_TERMS = ("festival", "concert", "tour", "turneu", "show", "spectacol", "pe
 OCCUPATION_TERMS = ("rapper", "singer", "songwriter", "producer", "musician", "composer", "actor", "cantaret",
                     "cantareat", "compozitor", "producator", "muzician", "actor", "solist", "formati", "trupa", "band")
 SCOPE_STOPWORDS = {"from", "with", "that", "this", "pentru", "care", "dintre", "intre", "fost", "sunt"}
+GLOBAL_TERMS = ("worldwide", "globally", "global", "nivel mondial")
+NATIONAL_ALIASES = {
+    "RO": ("romania", "romani", "romanesc"),
+    "US": ("united states", "statele unite", "usa", "sua"),
+    "GB": ("united kingdom", "regatul unit"),
+}
+AGE_LABELS = ("under18", "18-24", "25-34", "35-44", "45+")
 
 
 MONTHS = (
@@ -257,14 +266,28 @@ def supported_scope(metric, scope, excerpt):
     population is normalized to the forecast format, for example streaming_listeners:RO.
     """
     folded = fold(excerpt)
+    if metric == "platform_listeners" and has_term(excerpt, MONTHLY_TERMS) \
+            and has_term(excerpt, GLOBAL_TERMS) and not countries_in(excerpt):
+        return "streaming_listeners:WORLD"
+    if metric in {"geographic_audience_share", "age_demographic_share"}:
+        national = [code for code in countries_in(excerpt)
+                    if has_term(excerpt, NATIONAL_ALIASES.get(code, COUNTRY_TERMS[code][:2]))]
+        country = national[0] if len(national) == 1 else None
+        populations = [name for name, terms in POPULATION_TERMS if has_term(excerpt, terms)]
+        if len(populations) == 1:
+            population = populations[0]
+            if metric == "age_demographic_share":
+                region = country or ("WORLD" if not national and has_term(excerpt, GLOBAL_TERMS) else None)
+                band = observed_age_band(excerpt)
+                if region and band:
+                    return f"{population}:{region}:{band}"
+            elif country and (has_term(scope, NATIONAL_ALIASES.get(country, COUNTRY_TERMS[country][:2]))
+                              or scope in {country, f"{population}:{country}"}):
+                return f"{population}:{country}"
+        return "Not stated in excerpt"
     words = [word for word in re.findall(r"[a-z]{4,}", fold(scope)) if word not in SCOPE_STOPWORDS]
     if not words or not all(word[:5] in folded for word in words):
         return "Not stated in excerpt"
-    if metric == "geographic_audience_share":
-        stated = countries_in(excerpt)
-        populations = [name for name, terms in POPULATION_TERMS if any(term in folded for term in terms)]
-        if len(stated) == 1 and len(populations) == 1:
-            return f"{populations[0]}:{stated.pop()}"
     return scope
 
 
@@ -276,6 +299,14 @@ def fold(text):
 def mentions(text, name):
     term = " ".join(fold(name).split())
     return bool(term and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", " ".join(fold(text).split())))
+
+
+def observed_age_band(excerpt):
+    bands = {re.sub(r"\s+", "", band.replace("–", "-").replace("—", "-"))
+             for band in re.findall(r"\b\d{2}\s*[-–—]\s*\d{2}\b|\b\d{2}\s*\+", excerpt)}
+    if re.search(r"\b(?:under|sub)\s+18\b", fold(excerpt)):
+        bands.add("under18")
+    return next(iter(bands)) if len(bands) == 1 and bands <= set(AGE_LABELS) else None
 
 
 def market_metric(metric, scope, excerpt, artist):
@@ -299,12 +330,6 @@ def market_metric(metric, scope, excerpt, artist):
         return metric, f"market:{country}"
     if metric in {"concert_attendance", "unique_tickets_sold", "venue_capacity", "daily_admissions"}:
         return metric, f"concert:{country}"
-    if metric == "age_demographic_share":
-        population = next((name for name, terms in POPULATION_TERMS if has_term(excerpt, terms)), None)
-        age_bands = re.findall(r"\b\d{2}\s*[-–]\s*\d{2}\b", excerpt)
-        if population and len(age_bands) == 1:
-            band = re.sub(r"\s+", "", age_bands[0].replace("–", "-"))
-            return metric, f"{population}:{country}:{band}"
     return metric, scope
 
 
@@ -477,7 +502,7 @@ class WebResearchProvider:
         return result
 
     @staticmethod
-    def apply(artist, extracted, pages, found=None):
+    def apply(artist, extracted, pages, found=None, *, diagnostics=None, accepted_counts=None):
         found = found or {}
 
         def discovery(url):
@@ -491,18 +516,34 @@ class WebResearchProvider:
         def verbatim(excerpt, page):
             return 1 <= len(excerpt) <= 500 and " ".join(excerpt.split()) in page.text
 
+        def reject(reason):
+            if diagnostics is not None:
+                diagnostics[reason] = diagnostics.get(reason, 0) + 1
+
+        def accept(kind):
+            if accepted_counts is not None:
+                accepted_counts[kind] = accepted_counts.get(kind, 0) + 1
+
         seen = set()
         for item in extracted.observations[:30]:
             page = pages.get(item.url)
             excerpt = " ".join(item.excerpt.split())
+            names = [artist.name, *(artist.intelligence.aliases if artist.intelligence else [])]
+            if page is None or not verbatim(item.excerpt, page):
+                reject("observation_quote_invalid")
+                continue
+            if not any(mentions(excerpt, name) for name in names):
+                reject("observation_artist_missing")
+                continue
+            if not matches_number(item.value, excerpt):
+                reject("observation_number_not_stated")
+                continue
             if (
-                page is None or not verbatim(item.excerpt, page)
-                or not mentions(excerpt, artist.name)
-                or item.unit != METRIC_UNITS[item.metric] or item.value < 0
+                item.unit != METRIC_UNITS[item.metric] or item.value < 0
                 or item.unit == "percent" and (item.value > 100 or not re.search(r"%|percent|procent", excerpt, re.I))
                 or item.unit != "percent" and item.value % 1
-                or not matches_number(item.value, excerpt)
                 or not has_term(excerpt, METRIC_TERMS[item.metric])
+                or item.metric == "platform_listeners" and not has_term(excerpt, MONTHLY_TERMS)
                 or item.metric == "chart_position" and (item.value < 1 or not re.search(
                     r"(?:#|\b(?:no\.?|numărul|locul|poziția|rank(?:ed)?|number|position)\s+)\s*"
                     + re.escape(str(int(item.value))) + r"\b", excerpt, re.I))
@@ -514,9 +555,11 @@ class WebResearchProvider:
                     item.platform, item.geographic_scope, item.period, item.confidence_explanation,
                 ))
             ):
+                reject("observation_metric_or_scope_unsupported")
                 continue
             dedupe = (item.metric, item.value, normalize(item.platform), normalize(item.geographic_scope), normalize(item.period))
             if dedupe in seen:
+                reject("observation_duplicate")
                 continue
             seen.add(dedupe)
             # The publisher is the fallback platform when the page never names the claimed one.
@@ -532,8 +575,11 @@ class WebResearchProvider:
                 explanation=f"Literal excerpt and number checked; interpretation requires review. {item.confidence_explanation}",
                 timestamp=page.retrieved_at,
             )
+            if item.observed_on and date_stated(item.observed_on, excerpt):
+                artist.metrics[f"web_{len(seen)}_{metric}"].observed_on = item.observed_on
             if source not in artist.sources:
                 artist.sources.append(source)
+            accept("observations")
         labels_found = False
         for item in extracted.labels[:8]:
             page = pages.get(item.url)
@@ -541,23 +587,28 @@ class WebResearchProvider:
             if page is None or not verbatim(item.excerpt, page) or not (
                 mentions(item.excerpt, artist.name) or about_artist(page, artist)
             ):
+                reject("label_identity_or_quote_missing")
                 continue
             # A bare word ("lo-fi") is verbatim on many pages, so genres also need a genre
             # keyword in the excerpt or just before it (an infobox "Gen muzical | ..." line).
             genre_context = genre_stated(item.excerpt, page)
+            label_supported = False
             for field in ("genres", "subgenres", "similar_artists"):
-                if field != "similar_artists" and not genre_context:
-                    continue
                 if field == "similar_artists" and (not has_term(item.excerpt, SIMILARITY_TERMS)
                                                     or has_term(item.excerpt, COLLABORATION_TERMS)):
                     continue
                 supported = [
                     term for term in getattr(item, field)[:20] if term.strip() and mentions(item.excerpt, term)
+                    and (field == "similar_artists" or genre_context or (
+                        re.search(rf"{re.escape(fold(term))}\s+(?:music producer|music artist|music group)", fold(item.excerpt))
+                        and has_term(term, ("hip-hop", "hip hop", "rap", "rock", "pop", "metal", "jazz", "electronic"))
+                    ))
                     # Occupations ("American rapper") are not genres.
                     and not (field != "similar_artists" and has_term(term, OCCUPATION_TERMS))
                     and not (field == "similar_artists" and mentions(term, artist.name))
                 ]
                 if supported:
+                    label_supported = True
                     labels_found = True
                     source = DataSource(
                         platform=urlsplit(page.url).hostname, url=page.url,
@@ -566,6 +617,10 @@ class WebResearchProvider:
                     if source not in artist.sources:
                         artist.sources.append(source)
                     setattr(artist, field, unique_strings(getattr(artist, field) + supported))
+            if label_supported:
+                accept("labels")
+            else:
+                reject("label_context_missing")
         appearances_found = False
         for item in extracted.appearances[:15]:
             page = pages.get(item.url)
@@ -576,6 +631,7 @@ class WebResearchProvider:
                 or not (mentions(excerpt, artist.name) or about_artist(page, artist))
                 or not has_term(excerpt, EVENT_TERMS)  # Charts and albums are not events.
             ):
+                reject("appearance_artist_event_or_quote_missing")
                 continue
             # Unsupported details become unavailable instead of being kept on the model's word.
             venue = item.venue if item.venue and mentions(excerpt, item.venue) else None
@@ -605,4 +661,7 @@ class WebResearchProvider:
                 if source not in artist.sources:
                     artist.sources.append(source)
                 appearances_found = True
+                accept("appearances")
+            else:
+                reject("appearance_duplicate")
         return bool(seen) or labels_found or appearances_found

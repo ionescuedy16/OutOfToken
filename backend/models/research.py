@@ -40,6 +40,9 @@ class ResearchRequest(Contract):
     # quick: Soundcharts + history, no AI. ai: always OpenAI web research. hybrid (default):
     # OpenAI only for gaps. local: LM Studio pipeline. None uses CROWDOS_RESEARCH_MODE.
     mode: ResearchMode | None = None
+    # quick: structured providers and cache only. standard: targeted OpenAI searches for gaps (≤4, ~$0.10).
+    # deep: broad multi-category research (≤10 searches, ~$0.25). None uses CROWDOS_RESEARCH_DEPTH.
+    depth: Literal["quick", "standard", "deep"] | None = None
     # https://open.spotify.com/artist/<id> or spotify:artist:<id>; resolved through Soundcharts.
     spotify_url: SpotifyUrl | None = None
 
@@ -77,11 +80,23 @@ class IdentityConfirmation(Contract):
     artist_id: ArtistId
 
 
+class ResearchDiagnostics(Contract):
+    retrieved_sources: int = Field(default=0, ge=0)
+    extracted: dict[str, int] = Field(default_factory=dict)
+    accepted: dict[str, int] = Field(default_factory=dict)
+    rejected: dict[str, int] = Field(default_factory=dict)
+    outcome: Literal["accepted", "no_candidates", "no_accepted_evidence", "invalid_output", "incomplete", "identity_conflict"]
+
+
 class ResearchResult(Contract):
     profile: ArtistProfile
     cached: bool
     notices: list[str] = Field(default_factory=list)
     mode: ResearchMode = "quick"
+    depth: Literal["quick", "standard", "deep"] = "standard"
+    requested_depth: Literal["quick", "standard", "deep"] | None = None
+    executed_depth: Literal["quick", "standard", "deep"] | None = None
+    diagnostics: ResearchDiagnostics | None = None
     researched_at: AwareDatetime | None = None
     duration_ms: int = Field(default=0, ge=0)
     providers: list[ProviderStatus] = Field(default_factory=list)

@@ -13,7 +13,7 @@ from unittest.mock import patch
 import httpx
 
 from backend.models.forecast import FestivalMarket, ForecastSettings
-from backend.models.research import ResearchRequest
+from backend.models.research import ResearchDiagnostics, ResearchRequest
 from backend.providers.artists import LocalDatasetProvider, ManualInputProvider, MusicBrainzProvider
 from backend.providers.http import ProviderError, ProviderHttp
 from backend.providers.openai_research import OpenAIResearchProvider, ResearchAnswer, strict_schema
@@ -57,11 +57,32 @@ def answer(**overrides):
         "contradictions": [{"claim": "Romanian press describes Ian as a Romanian rapper; the provider lists US.",
                             "source_url": ARTICLE}],
         "demand_signals": [
-            {"kind": "fan_community", "claim": "Romanian fans request more Ian shows in Bucharest", "source_url": ARTICLE},
+            {"kind": "fan_community", "claim": "Romanian fans request more Ian shows in Bucharest", "source_url": ARTICLE,
+             "quote": "Romanian fans request more Ian shows in Bucharest."},
             {"kind": "popularity", "claim": "Ian has 2 million fans in Romania", "source_url": ARTICLE},
             {"kind": "momentum", "claim": "Ian's new album is trending", "source_url": "https://uncited.example.org/x"},
         ],
         "limitations": ["No nationwide listener count was published"],
+        "facts": [
+            {"category": "performance", "attribute": "typical_set_minutes", "value": "75 minutes", "number": 75,
+             "unit": "minutes", "scope": "RO", "platform": None, "observed_on": "2024",
+             "source_url": ARTICLE, "quote": "Ian a cântat 75 de minute la Arenele Romane."},
+            {"category": "popularity", "attribute": "youtube_subscribers", "value": "1 million", "number": 1_000_000,
+             "unit": "subscribers", "scope": "WORLD", "platform": "YouTube", "observed_on": None,
+             "source_url": ARTICLE, "quote": "Ian is very popular on YouTube."},
+            {"category": "audience", "attribute": "audience_age_share", "value": "60%", "number": 60, "unit": "percent",
+             "scope": "RO", "platform": None, "observed_on": None, "source_url": ARTICLE,
+             "quote": "60% dintre fanii lui Ian sunt tineri."},
+            {"category": "crowd", "attribute": "crowd_behavior_observed", "value": "mosh pits", "number": None,
+             "unit": None, "scope": "RO", "platform": None, "observed_on": "2024",
+             "source_url": "https://uncited.example.org/ian", "quote": "Ian concerts have mosh pits."},
+            {"category": "performance", "attribute": "invented_metric", "value": "x", "number": None, "unit": None,
+             "scope": "RO", "platform": None, "observed_on": None, "source_url": ARTICLE, "quote": "Ian x"},
+        ],
+        "relationships": [
+            {"name": "Azteca", "kind": "collaboration", "source_url": ARTICLE, "quote": "Ian și Azteca au o colaborare nouă."},
+            {"name": "Amuly", "kind": "similar", "source_url": ARTICLE, "quote": "Ian sounds like Amuly."},
+        ],
         "not_found": ["nationwide Spotify listeners in Romania"],
     }
     body.update(overrides)
@@ -130,14 +151,26 @@ class OpenAIProviderTests(TestCase):
     def provider(self, *responses, budget=5.0):
         fake = FakeOpenAI(*responses)
         return OpenAIResearchProvider(self.store, UsageLedger(self.store, budget_usd=budget), "test-key",
-                                      model="gpt-6.1-terra", max_web_searches=5, client=fake), fake
+                                      model="gpt-6.1-terra", client=fake), fake
 
     def test_request_is_bounded_romania_first_and_strict(self):
         provider, fake = self.provider(api_response(answer()))
         provider.research(self.artist, ["nationwide streaming audience in RO"], {})
         call = fake.calls[0]
-        self.assertEqual(call["max_tool_calls"], 5)
-        self.assertEqual(call["max_output_tokens"], 2500)
+        # STANDARD depth: at most 4 searches within a $0.10 worst-case ceiling.
+        self.assertEqual(call["max_tool_calls"], 4)
+        self.assertEqual(call["max_output_tokens"], 3600)
+        self.assertLessEqual(provider.ledger.worst_case(4, 3600), 0.10)
+        deep, fake_deep = self.provider(api_response(answer()))
+        deep.research(self.artist, ["nationwide streaming audience in RO"], {}, depth="deep")
+        self.assertEqual(fake_deep.calls[0]["max_tool_calls"], 10)
+        self.assertLessEqual(deep.ledger.worst_case(10, fake_deep.calls[0]["max_output_tokens"]), 0.25)
+        self.assertIn("F musical and performance", fake_deep.calls[0]["instructions"])
+        with patch.dict("os.environ", {"CROWDOS_DEPTH_DEEP": "10,0.05,4000"}):
+            capped, fake_capped = self.provider(api_response(answer()))
+            with self.assertRaises(BudgetExceeded):
+                capped.research(self.artist, ["other"], {}, depth="deep")
+            self.assertEqual(fake_capped.calls, [])
         self.assertFalse(call["store"])
         self.assertEqual(call["tools"][0]["type"], "web_search")
         self.assertEqual(call["tools"][0]["user_location"]["country"], "RO")
@@ -179,9 +212,56 @@ class OpenAIProviderTests(TestCase):
         appearance = self.artist.appearances[-1]
         self.assertEqual((appearance.name, appearance.event_date, appearance.country), ("Beach, Please!", None, "RO"))
         self.assertEqual(warnings[0].code, "openai_cited_contradiction")
+        # Intelligence facts: only the cited quote with a literal number survives; unsupported numbers (YouTube),
+        # demographic shares without an age band, uncited URLs and unknown attributes are rejected.
+        facts = {fact.attribute: fact for fact in self.artist.intelligence.facts}
+        self.assertEqual(list(facts), ["typical_set_minutes"])
+        self.assertEqual((facts["typical_set_minutes"].number, facts["typical_set_minutes"].status.value), (75, "ESTIMATED"))
+        self.assertEqual([(item.name, item.kind) for item in self.artist.intelligence.relationships], [("Azteca", "collaboration")])
         # Only the cited, number-free qualitative signal is kept.
         self.assertEqual([(item.kind, item.status.value) for item in self.artist.research_signals],
                          [("fan_community", "ESTIMATED")])
+
+    def test_schema_recovery_and_diagnostics_distinguish_candidates_from_sources(self):
+        candidate = answer()["observations"][0]
+        response = api_response({"observations": [candidate, {"metric": "unsupported"}]})
+        provider, _ = self.provider(response)
+        parsed, urls, entry, _ = provider.research(self.artist, ["local shows"], {})
+        self.assertEqual((entry["status"], entry["invalid_rows"], len(parsed.observations)), ("invalid_output", 1, 1))
+        diagnostics = ResearchDiagnostics(outcome="invalid_output", retrieved_sources=len(urls))
+        provider.apply(self.artist, parsed, urls, diagnostics=diagnostics)
+        self.assertEqual((diagnostics.retrieved_sources, diagnostics.accepted["observations"]), (2, 1))
+
+    def test_exact_release_title_and_semantic_relationship_recover_older_results(self):
+        quote = 'Ian a lansat piesa „Un titlu nou”, o colaborare cu Azteca.'
+        body = answer(observations=[], facts=[{"category": "release", "attribute": "recent_release",
+                      "value": "Un titlu nou, a collaboration with Azteca", "number": None, "unit": None,
+                      "scope": "WORLD", "platform": None, "observed_on": None, "source_url": ARTICLE, "quote": quote}],
+                      relationships=[{"name": "Azteca", "kind": "Recording collaboration", "source_url": ARTICLE, "quote": quote}])
+        provider, _ = self.provider(api_response(body))
+        parsed, urls, _, _ = provider.research(self.artist, ["releases"], {})
+        diagnostics = ResearchDiagnostics(outcome="no_candidates", retrieved_sources=len(urls))
+        provider.apply(self.artist, parsed, urls, diagnostics=diagnostics)
+        self.assertEqual(self.artist.intelligence.facts[0].value, "Un titlu nou")
+        self.assertEqual(self.artist.intelligence.relationships[0].kind, "collaboration")
+        self.assertEqual((diagnostics.accepted["observations"], diagnostics.accepted["facts"],
+                          diagnostics.accepted["relationships"]), (0, 1, 1))
+
+    def test_overlap_requires_a_directional_listener_denominator(self):
+        claim = {"name": "Azteca", "kind": "measured_overlap", "source_url": ARTICLE,
+                 "shared_listener_percent": 12.5, "platform": "Spotify", "period": "November 2026"}
+        body = answer(relationships=[
+            {**claim, "quote": "In November 2026, 12.5% of Ian's Spotify listeners also listened to Azteca."},
+            {**claim, "quote": "In November 2026, 12.5% of Azteca's Spotify listeners also listened to Ian."},
+        ])
+        provider, _ = self.provider(api_response(body))
+        parsed, urls, _, _ = provider.research(self.artist, ["audience overlap"], {})
+        diagnostics = ResearchDiagnostics(outcome="no_candidates", retrieved_sources=len(urls))
+        provider.apply(self.artist, parsed, urls, diagnostics=diagnostics)
+        self.assertEqual(diagnostics.accepted["relationships"], 1)
+        self.assertEqual(diagnostics.rejected["relationship_support_missing"], 1)
+        overlap, = self.artist.intelligence.relationships
+        self.assertEqual((overlap.shared_listener_percent, overlap.platform, overlap.period), (12.5, "Spotify", "November 2026"))
 
     def test_cache_budget_and_failures_are_bounded(self):
         provider, fake = self.provider(api_response(answer()))
@@ -193,8 +273,11 @@ class OpenAIProviderTests(TestCase):
             blocked.research(self.artist, ["other gap"], {})
         self.assertEqual(fake.calls, [])  # Refused before sending anything.
         failing, _ = self.provider(api_response(answer(), status="incomplete"))
-        with self.assertRaisesRegex(ProviderError, "did not complete"):
-            failing.research(self.artist, ["third gap"], {})
+        incomplete, _, usage, from_cache = failing.research(self.artist, ["third gap"], {})
+        self.assertEqual(usage["status"], "incomplete")
+        self.assertFalse(from_cache)
+        self.assertEqual(len(incomplete.observations), 5)
+        self.assertIsNone(self.store.get("openai_research", failing.cache_key(self.artist, ["third gap"])))
         self.assertEqual(failing.ledger.totals()["requests"], 2)  # Usage is still recorded.
         broken, _ = self.provider(TimeoutError("slow"))
         with self.assertRaisesRegex(ProviderError, "TimeoutError"):
@@ -281,10 +364,13 @@ class ModeAndIdentityTests(TestCase):
         request = ResearchRequest(artist_id=f"sc:{IAN}", country="RO")
         with patch("backend.providers.http.time.sleep"):
             quick = service.research(request.model_copy(update={"mode": "quick"}))
+            self.assertEqual((quick.executed_depth, quick.profile.intelligence.depth), ("quick", "quick"))
             self.assertEqual(self.fake.calls, [])
             self.assertFalse(any(key.startswith("openai_") for key in quick.profile.metrics))
             events = []
             hybrid = service.research(request, progress=events.append)  # Default mode is HYBRID.
+            self.assertEqual((hybrid.requested_depth, hybrid.executed_depth, hybrid.profile.intelligence.depth),
+                             ("standard", "standard", "standard"))
             self.assertEqual(len(self.fake.calls), 1)
             self.assertEqual(hybrid.mode, "hybrid")
             self.assertEqual([event["stage"] for event in events],

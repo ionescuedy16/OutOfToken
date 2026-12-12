@@ -25,14 +25,54 @@ The pipeline runs these stages:
 
 - **Model.** The default is `gpt-6.1-terra`. `gpt-5-mini` was shut down on 2026-12-11 ([deprecations](https://developers.openai.com/api/docs/deprecations)), and OpenAI lists `gpt-6.1-terra` as its replacement. The model supports Responses `web_search` and strict structured outputs ([model page](https://developers.openai.com/api/docs/models/gpt-6.1-terra)).
 - **Request shape.** Each request is one Responses call with the official `openai` Python SDK, sent with `store: false`:
-  - the `web_search` tool, with `user_location.country` set to the festival country and `search_context_size: low`;
-  - `max_tool_calls` from `CROWDOS_OPENAI_MAX_WEB_SEARCHES` (default 5), `max_output_tokens` (default 2,500), `reasoning.effort` low, a 120-second timeout and one SDK retry;
+  - `web_search` localized to the festival country, with low search context for STANDARD and medium for DEEP;
+  - depth-specific tool call and output token limits, low default reasoning effort and a 120-second default timeout. `CROWDOS_OPENAI_MAX_WEB_SEARCHES` and `CROWDOS_OPENAI_MAX_OUTPUT_TOKENS` can set lower global caps;
   - `include: ["web_search_call.action.sources"]` and a strict JSON schema.
   - [Web search guide](https://developers.openai.com/api/docs/guides/tools-web-search)
 - **Romania-first prompt.** The prompt asks for Romanian and English searches. It prioritizes Romanian audience, city audience, charts, concerts, festivals, attendance, ticket sales, capacity, demographics and related local artists, and treats global popularity as secondary. It states that nationality is not audience geography and forbids estimates, unit conversions, and turning search popularity or Trends into listener counts.
 - **Citation rule.** A fact is kept only if its `source_url` appears among the URLs the API itself reports (web search sources or `url_citation` annotations). It must also pass the same rules as the LOCAL pipeline: a literal number in the quote, the artist named in the quote, a metric-specific keyword, a supported scope, period, date, venue and country, and no festival-wide totals assigned to one act. CROWDOS does not re-download the page, so accepted facts are ESTIMATED with `validation_status: cited_quote`.
 - **Contradictions and identity verdicts.** Cited contradictions become data-quality warnings. Identity verdicts count only when cited, and a "different artist" verdict prevents merging.
-- **Caching.** Answers are cached in SQLite for 7 days per model, artist, country and gap list, so a refresh reuses the stored answer at no cost.
+- **Caching.** Completed answers are cached in SQLite for seven days per prompt version, model, artist, country, depth and gap list. Refresh bypasses the cache. An incomplete result can still supply schema-valid evidence candidates that pass the normal checks.
+- **Diagnostics.** `ResearchResult` exposes requested depth, executed depth and `profile.intelligence.depth`, as well as counts for retrieved URLs, extracted candidates, accepted evidence and validation reasons.
+
+### Artist intelligence (integration contract)
+
+Every researched profile carries `ArtistProfile.intelligence` (`backend/models/contracts.py`). The backend rebuilds it on every cached read with no external calls. It is available in three places:
+
+- `GET /api/artists/intelligence/{artist_id}?country=RO`: cached only, 404 when not researched, never triggers research.
+- `GET /api/artists/profile/{artist_id}?country=RO`, under `profile.intelligence`.
+- In Python: `service.cached(artist_id, country).profile.intelligence`, or `ForecastService.profile(...)`.
+
+| Structure | Fields | Meaning |
+| --- | --- | --- |
+| `IntelligenceFact` | `category`, `attribute`, `value`, `number`, `unit`, `scope` (WORLD or ISO country), `platform`, `observed_on`, `source`, `status`, `basis`, `evidence`, `usage`, `retrieved_at`, `conflict` | One sourced fact. `basis` is `measured` (provider data such as Soundcharts IDs and listeners), `documented` (cited web quote, ESTIMATED), `proxy` or `assumption`. `conflict=true` means sources disagree for the same attribute, scope, platform and date: both are kept, neither is used numerically. Use `documented_number(profile, attribute)` to read a safe numeric value. |
+| `ArtistRelationship` | `name`, `kind`, `status`, `source`, `evidence`, optional `shared_listener_percent`, `platform` and `period` | Provider similarity, co-appearance, joint tours, bandmates, collaborations and shared genre describe relationships. A cited `measured_overlap` gives the percent of the profile artist's listeners who also listen to the named artist. |
+| `ArtistIntelligence` | `depth`, `facts`, `relationships`, `completeness`, `stale_categories`, `limitations`, `aliases`, `links` | `completeness` per category: `complete`, `strong evidence`, `partial evidence`, `limited` or `unavailable`. It measures documentation, not popularity or accuracy. |
+
+**Categories:** identity, popularity, momentum, romania, audience, performance, history, scheduling, relationships, crowd. The permitted attribute names are listed in `ATTRIBUTES` in `backend/services/artist_intelligence.py`; each entry also gives its category, unit, valid range and intended downstream use.
+
+**Freshness** (hours, configurable with the JSON `CROWDOS_INTELLIGENCE_TTL_HOURS`): identity and performance 720; popularity, momentum, romania and scheduling 24; history, relationships, audience and crowd 168. A category past its freshness period is listed in `stale_categories`.
+
+**Research depth** (`depth` on research requests; default `CROWDOS_RESEARCH_DEPTH=standard`):
+- `quick`: no AI calls.
+- `standard`: at most four tool calls, up to 3,600 output tokens and a $0.10 planning ceiling.
+- `deep`: at most ten tool calls, up to 6,500 output tokens and a $0.25 planning ceiling.
+- Override any depth with `CROWDOS_DEPTH_<NAME>=searches,usd,tokens`.
+- Before sending, the provider lowers the search count until the worst-case cost fits the ceiling, or refuses with `budget_blocked`. The $5 application ledger still applies. One bounded request runs per research; failed stages are not repeated.
+
+**Validation of cited facts:**
+- The URL must be returned by OpenAI web search and the quote must name the artist.
+- A number must appear literally in the quote and lie within the attribute's range.
+- A percentage needs a % sign, and an audience age share needs its age band in the quote.
+- A text value must be stated in the quote.
+- Unknown attributes are rejected.
+- Relationships must quote both artists and the connection. Numerical overlap also requires a listener denominator, named platform and reporting period.
+
+**Current downstream use:**
+- Crowd Simulation and the Lineup Optimizer: a documented `typical_set_minutes` replaces the 50-minute default in the backend default schedule. The frontend Crowd Simulation form still sends its own set length.
+- Adaptive reach uses dated listener counts, compatible audience shares, city counts and eligible listener age distributions.
+- Growth, concert metrics and related artists remain available to downstream users with provenance. The default demand model uses shared conversion assumptions and lineup affinity for modeled overlap.
+- The Copilot is owned by another module and does not read intelligence yet; integrate through the endpoint or profile field above.
 
 ### Cost control
 

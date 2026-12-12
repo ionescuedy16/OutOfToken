@@ -101,21 +101,23 @@ async function callLLM(
   lmStudioModel: string,
   openaiKey: string,
   geminiKey: string,
-  options: { schema?: object } = {}
+  options: { schema?: object; lmStudioUrl?: string; lmStudioApiKey?: string } = {}
 ): Promise<unknown> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), lmStudioModel ? 60000 : 14000);
 
   try {
     if (lmStudioModel || openaiKey) {
+      const localBase = (options.lmStudioUrl || 'http://127.0.0.1:1234/v1').replace(/\/+$/, '');
       const url = lmStudioModel
-        ? 'http://127.0.0.1:1234/v1/chat/completions'
+        ? `${localBase}/chat/completions`
         : 'https://api.openai.com/v1/chat/completions';
+      const bearer = lmStudioModel ? options.lmStudioApiKey || '' : openaiKey;
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(!lmStudioModel && { Authorization: `Bearer ${openaiKey}` }),
+          ...(bearer && { Authorization: `Bearer ${bearer}` }),
         },
         signal: controller.signal,
         body: JSON.stringify({
@@ -189,11 +191,20 @@ async function callLLM(
 
 function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
   let lmStudioModel = env.LM_STUDIO_MODEL || process.env.LM_STUDIO_MODEL || '';
+  const lmStudioUrl = (
+    env.LM_STUDIO_URL ||
+    process.env.LM_STUDIO_URL ||
+    'http://127.0.0.1:1234/v1'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const lmStudioApiKey = (env.LM_STUDIO_API_KEY || process.env.LM_STUDIO_API_KEY || '').trim();
   const openaiKey = env.OPENAI_API_KEY || process.env.OPENAI_API_KEY || '';
   const geminiKey = env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '';
   const getProvider = () =>
     lmStudioModel ? 'lmstudio' : openaiKey ? 'openai' : geminiKey ? 'gemini' : 'simulator';
   const PRESET_LOCAL_MODELS = [
+    'Qwen3.5-4B-MTP-GGUF:Q4_K_M',
     'google/gemma-4-e4b',
     'qwen3.5-4b',
     'unsloth/Qwen3.5-4B-MTP-GGUF:Q4_K_M',
@@ -424,7 +435,9 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
           try {
             const ctrl = new AbortController();
             const timer = setTimeout(() => ctrl.abort(), 2000);
-            const resp = await fetch('http://127.0.0.1:1234/v1/models', { signal: ctrl.signal });
+            const headers: Record<string, string> = {};
+            if (lmStudioApiKey) headers.Authorization = `Bearer ${lmStudioApiKey}`;
+            const resp = await fetch(`${lmStudioUrl}/models`, { signal: ctrl.signal, headers });
             clearTimeout(timer);
             if (resp.ok) {
               const payload = (await resp.json()) as { data?: Array<{ id?: string }> };
@@ -676,6 +689,7 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
               canvasGatePython,
               lmStudioModel || 'google/gemma-4-e4b',
               controller.signal,
+              { lmStudioUrl, lmStudioApiKey },
             );
             if (!res.destroyed) return sendJson(res, 200, { result });
           } catch (error) {
@@ -705,7 +719,11 @@ Given a company's domain, tech stack, existing bundles, pending raw ideas, and a
 
 Return only the fields listed for your chosen action, as valid JSON.`;
             const result = await callLLM(
-              systemPrompt, JSON.stringify(body), lmStudioModel, openaiKey, geminiKey, { schema: EVALUATION_SCHEMA }
+              systemPrompt, JSON.stringify(body), lmStudioModel, openaiKey, geminiKey, {
+                schema: EVALUATION_SCHEMA,
+                lmStudioUrl,
+                lmStudioApiKey,
+              }
             );
             return sendJson(res, 200, { fallback: false, provider, result });
           } catch (error) {
@@ -730,7 +748,10 @@ Return ONLY valid JSON:
   "clarifyingQuestion": string,
   "qualityTip": string
 }`;
-            const result = await callLLM(systemPrompt, JSON.stringify(body), lmStudioModel, openaiKey, geminiKey);
+            const result = await callLLM(systemPrompt, JSON.stringify(body), lmStudioModel, openaiKey, geminiKey, {
+              lmStudioUrl,
+              lmStudioApiKey,
+            });
             return sendJson(res, 200, { fallback: false, provider, result });
           } catch (error) {
             return sendJson(res, 200, {
@@ -756,8 +777,9 @@ Return ONLY valid JSON:
               ideas: Array.isArray(body.ideas) ? body.ideas.map(String).slice(0, 20) : [],
             };
             const report = await runBundleDeepResearch(input, {
-              baseUrl: 'http://127.0.0.1:1234/v1',
+              baseUrl: lmStudioUrl,
               model: lmStudioModel,
+              apiKey: lmStudioApiKey,
             });
             return sendJson(res, 200, { report });
           } catch (error) {

@@ -1,0 +1,92 @@
+import { AdaptiveDpr, PerformanceMonitor } from '@react-three/drei';
+import { Canvas, useFrame } from '@react-three/fiber';
+import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { sharedUniforms } from '../lib/materials';
+import { GRAPHICS, useStore } from '../state/store';
+import { CameraController } from './CameraController';
+import { CrowdAgents } from './CrowdAgents';
+import { CrowdHeatmap } from './CrowdHeatmap';
+import { EnvironmentScene } from './Environment';
+import { Lighting } from './Lighting';
+import { MapEditor3D } from './MapEditor';
+import { VenueGeometry } from './VenueGeometry';
+import { HoverTooltip, PoiLabels } from './ZoneLabels';
+
+function FpsProbe() {
+  const acc = useRef({ t: 0, f: 0 });
+  useFrame((_, dt) => {
+    acc.current.t += dt; acc.current.f++;
+    if (acc.current.t > 1) {
+      useStore.setState({ fps: Math.round(acc.current.f / acc.current.t) });
+      acc.current = { t: 0, f: 0 };
+    }
+  });
+  return null;
+}
+
+/** Advances simulation time while playing (1x = 1 simulated minute per real second). */
+function Clock() {
+  useFrame((_, dt) => {
+    const s = useStore.getState();
+    if (!s.playing) return;
+    const sim = s.activeSim();
+    const max = sim ? sim.steps - 1 : 600;
+    const t = s.time + Math.min(dt, 0.1) * s.speed;
+    if (t >= max) useStore.setState({ time: max, playing: false });
+    else useStore.setState({ time: t });
+  });
+  return null;
+}
+
+function NightBloom() {
+  const ref = useRef<{ intensity: number } | null>(null);
+  useFrame(() => { if (ref.current) ref.current.intensity = 0.35 + sharedUniforms.uNight.value * 0.9; });
+  return (
+    <EffectComposer multisampling={0}>
+      <Bloom ref={ref as never} mipmapBlur luminanceThreshold={0.75} luminanceSmoothing={0.2} intensity={0.6} radius={0.7} />
+    </EffectComposer>
+  );
+}
+
+export default function NibiruScene() {
+  const preset = useStore((s) => s.graphics);
+  const layout = useStore((s) => s.layout);
+  const layers = useStore((s) => s.layers);
+  const cfg = GRAPHICS[preset];
+  const [dpr, setDpr] = useState(cfg.dpr[1]);
+  useEffect(() => setDpr(cfg.dpr[1]), [cfg.dpr]);
+
+  return (
+    <Canvas
+      shadows={cfg.shadows ? 'soft' : false}
+      dpr={dpr}
+      gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
+      camera={{ fov: 42, near: 0.5, far: 3500, position: [-210, 260, 330] }}
+      onPointerMissed={() => { if (!useStore.getState().editMode) useStore.getState().select(null); }}
+    >
+      <PerformanceMonitor
+        bounds={() => [45, 60]}
+        onDecline={() => setDpr((d) => Math.max(cfg.dpr[0], +(d - 0.25).toFixed(2)))}
+        onIncline={() => setDpr((d) => Math.min(cfg.dpr[1], +(d + 0.15).toFixed(2)))}
+        flipflops={4}
+      />
+      <AdaptiveDpr pixelated={false} />
+      <Clock />
+      <FpsProbe />
+      <Lighting shadows={cfg.shadows} shadowMap={cfg.shadowMap} />
+      <CameraController />
+      <Suspense fallback={null}>
+        <EnvironmentScene detail={cfg.detail} treeFactor={cfg.treeFactor} />
+        <VenueGeometry layout={layout} detail={cfg.detail} />
+        <CrowdAgents count={cfg.agents} detail={cfg.detail} />
+        <CrowdHeatmap layout={layout} />
+        {layers.poi && <PoiLabels zones={layout.zones} />}
+        <HoverTooltip zones={layout.zones} />
+        <MapEditor3D />
+      </Suspense>
+      {cfg.bloom && <NightBloom />}
+    </Canvas>
+  );
+}

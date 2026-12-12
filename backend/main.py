@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from backend.copilot_routes import build_copilot_router
+from backend.digital_twin_routes import build_digital_twin_router
 from backend.forecast_routes import build_forecast_router
 from backend.models.contracts import FestivalConfiguration, FestivalCreate, StageUpdate, TicketInventoryUpdate
 from backend.optimization_routes import build_optimization_router
@@ -84,6 +85,7 @@ def create_app(
     lab_db_path = os.environ.get("CROWDOS_RESEARCH_LAB_DB", "data/research_lab.sqlite3")
     lab_store = ResearchLabStore(ROOT / Path(lab_db_path))
     app.include_router(build_research_lab_router(lab_store, ResearchLabEngine(lab_store)))
+    app.include_router(build_digital_twin_router())
 
     @app.get("/api/health")
     def health() -> HealthResponse:

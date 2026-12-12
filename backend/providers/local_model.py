@@ -23,14 +23,27 @@ DEFAULT_BASE_URL = "http://127.0.0.1:1234/v1"
 DEFAULT_MODEL = "qwen3.5-4b"
 
 
+def _allow_private_hosts():
+    """When set, accept private LAN hosts so the model can run on another PC on the same network."""
+    return os.getenv("CROWDOS_LMSTUDIO_ALLOW_LAN", "0").strip() not in {"", "0", "false", "False"}
+
+
 def loopback_url(url):
     parts = urlsplit(url)
     host = parts.hostname or ""
+    allow_lan = _allow_private_hosts()
     try:
-        local = host == "localhost" or ipaddress.ip_address(host).is_loopback
+        ip = ipaddress.ip_address(host)
     except ValueError:
-        local = False
-    if parts.scheme not in {"http", "https"} or not local or parts.username or parts.password:
+        ip = None
+    local = host == "localhost" or (ip is not None and ip.is_loopback)
+    lan = ip is not None and ip.is_private and not ip.is_loopback
+    allowed = local or (allow_lan and lan)
+    if parts.scheme not in {"http", "https"} or not allowed or parts.username or parts.password:
+        if lan and not allow_lan:
+            raise ValueError(
+                "The local model URL points at a LAN host. Set CROWDOS_LMSTUDIO_ALLOW_LAN=1 to allow it."
+            )
         raise ValueError("The local model URL must use a loopback host such as 127.0.0.1")
     return url.rstrip("/")
 

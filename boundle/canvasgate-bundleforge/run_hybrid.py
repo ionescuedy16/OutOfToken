@@ -25,9 +25,17 @@ _LOCK = threading.Lock()
 class LMStudioBackend:
     """Stateless local LM Studio backend conforming to CanvasGate's envelope schema."""
 
-    def __init__(self, model: str, endpoint: str = "http://127.0.0.1:1234/v1/chat/completions", timeout: int = 60):
+    def __init__(
+        self,
+        model: str,
+        endpoint: str | None = None,
+        api_key: str | None = None,
+        timeout: int = 60,
+    ):
+        base = (endpoint or os.environ.get("LM_STUDIO_URL") or "http://127.0.0.1:1234/v1").strip().rstrip("/")
+        self.endpoint = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        self.api_key = (api_key if api_key is not None else os.environ.get("LM_STUDIO_API_KEY", "")).strip()
         self.model = model
-        self.endpoint = endpoint
         self.timeout = timeout
         self.calls = 0
 
@@ -56,10 +64,13 @@ class LMStudioBackend:
             ],
         }).encode("utf-8")
 
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         req = Request(
             self.endpoint,
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         self.calls += 1

@@ -197,7 +197,7 @@ export interface WorkspaceCanvasGateConfig {
   publishPolicy?: PublishPolicy;
 }
 
-export type PremiumFeatureKey = 'artist-research' | 'lineup-optimizer';
+export type PremiumFeatureKey = 'artist-research' | 'lineup-optimizer' | 'digital-twin';
 
 export interface Workspace {
   id: string;

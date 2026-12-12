@@ -207,6 +207,7 @@ export function LineupOptimizerTab({
       end.setUTCDate(end.getUTCDate() + Math.max(1, activeIteration.days) - 1);
       const endsOn = end.toISOString().slice(0, 10);
       const today = new Date().toISOString().slice(0, 10);
+      const forecastDate = today <= activeIteration.startDate ? today : activeIteration.startDate;
 
       // ForecastCompareRequest requires at least 2 lineups (active iteration + baseline reference)
       const otherIter = lab.iterations.find(
@@ -232,7 +233,7 @@ export function LineupOptimizerTab({
             market: {
               country: activeIteration.country,
               location: 'Costinești',
-              forecast_date: today,
+              forecast_date: forecastDate,
               starts_on: activeIteration.startDate,
               ends_on: endsOn,
               population: 1_800_000,

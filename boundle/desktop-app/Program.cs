@@ -128,12 +128,16 @@ namespace BoundleDesktop
             {
                 if (!IsPortOpen("127.0.0.1", AppPort))
                 {
-                    _statusLabel.Text = "Starting Boundle local server (port 5173)...";
+                    string root = FindProjectRoot();
+                    bool needsInstall = !string.IsNullOrEmpty(root) && !Directory.Exists(Path.Combine(root, "node_modules"));
+                    _statusLabel.Text = needsInstall
+                        ? "First launch: installing Boundle dependencies (1-2 min)..."
+                        : "Starting Boundle local server (port 5173)...";
                     TryStartLocalServer();
-                    bool ready = await WaitForPortAsync("127.0.0.1", AppPort, 25000);
+                    bool ready = await WaitForPortAsync("127.0.0.1", AppPort, needsInstall ? 180000 : 30000);
                     if (!ready)
                     {
-                        _statusLabel.Text = "Could not reach http://localhost:5173. Run 'npm run dev' in the Boundle folder and restart.";
+                        _statusLabel.Text = "Could not reach http://localhost:5173. Ensure Node.js 20+ is installed or run Start-Boundle-Suite.bat.";
                         return;
                     }
                 }
@@ -233,15 +237,33 @@ namespace BoundleDesktop
                 string root = FindProjectRoot();
                 if (string.IsNullOrEmpty(root)) return;
 
+                bool needsInstall = !Directory.Exists(Path.Combine(root, "node_modules"));
+                string cmdArgs = needsInstall
+                    ? "/c npm.cmd install --legacy-peer-deps && npm.cmd run dev -- --host 0.0.0.0 --port 5173"
+                    : "/c npm.cmd run dev -- --host 0.0.0.0 --port 5173";
+
                 var psi = new ProcessStartInfo
                 {
                     FileName = "cmd.exe",
-                    Arguments = "/c npm.cmd run dev",
+                    Arguments = cmdArgs,
                     WorkingDirectory = root,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
+
+                // Wire bundled CanvasGate Studio portable Python automatically when installed via Boundle Suite
+                string suitePy = Path.GetFullPath(Path.Combine(
+                    AppDomain.CurrentDomain.BaseDirectory,
+                    "..",
+                    "CanvasGate Studio",
+                    "runtime",
+                    "python.exe"));
+                if (File.Exists(suitePy))
+                {
+                    psi.EnvironmentVariables["CANVASGATE_PYTHON"] = suitePy;
+                }
+
                 _spawnedServer = Process.Start(psi);
             }
             catch

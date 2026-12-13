@@ -1,6 +1,8 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { existsSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { reviewCanvasGate } from './server/canvasGateReview';
 import { runBundleDeepResearch, type DeepResearchInput } from './server/deepResearch';
@@ -212,7 +214,21 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
   const canvasGateRepo = env.CANVASGATE_REPO_PATH || process.env.CANVASGATE_REPO_PATH;
   const canvasGateModel = env.CANVASGATE_CODEX_MODEL || process.env.CANVASGATE_CODEX_MODEL;
   const codexExecutable = env.CANVASGATE_CODEX_BIN || process.env.CANVASGATE_CODEX_BIN;
-  const canvasGatePython = env.CANVASGATE_PYTHON || process.env.CANVASGATE_PYTHON || 'python';
+  const detectCanvasGatePython = (): string => {
+    const explicit = env.CANVASGATE_PYTHON || process.env.CANVASGATE_PYTHON;
+    if (explicit) return explicit;
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const candidates = [
+      resolvePath(process.cwd(), '..', '..', 'CanvasGate Studio', 'runtime', 'python.exe'),
+      localAppData ? resolvePath(localAppData, 'Programs', 'Boundle Suite', 'CanvasGate Studio', 'runtime', 'python.exe') : '',
+      localAppData ? resolvePath(localAppData, 'Programs', 'CanvasGate Studio', 'runtime', 'python.exe') : '',
+    ].filter(Boolean);
+    for (const c of candidates) {
+      if (existsSync(c)) return c;
+    }
+    return 'python';
+  };
+  const canvasGatePython = detectCanvasGatePython();
   let reviewInProgress = false;
 
   return {

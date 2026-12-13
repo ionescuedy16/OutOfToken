@@ -53,7 +53,7 @@ class ForecastSettings(Contract):
 
 class LineupInput(Contract):
     name: Label
-    artist_ids: list[ArtistId] = Field(max_length=16)
+    artist_ids: list[ArtistId] = Field(max_length=100)
 
 
 class FanPreference(Contract):
@@ -66,8 +66,8 @@ class ForecastRequest(Contract):
     market: FestivalMarket
     lineups: list[LineupInput] = Field(min_length=2, max_length=6)
     settings: ForecastSettings = Field(default_factory=ForecastSettings)
-    candidate_artist_ids: list[ArtistId] = Field(default_factory=list, max_length=32)
-    committed_artist_ids: list[ArtistId] = Field(default_factory=list, max_length=16)
+    candidate_artist_ids: list[ArtistId] = Field(default_factory=list, max_length=150)
+    committed_artist_ids: list[ArtistId] = Field(default_factory=list, max_length=100)
     fan_preferences: list[FanPreference] = Field(default_factory=list, max_length=384)
 
     @model_validator(mode="after")
@@ -290,7 +290,7 @@ class ForecastDefaults(Contract):
 class ArtistImpactRequest(Contract):
     market: FestivalMarket
     settings: ForecastSettings = Field(default_factory=ForecastSettings)
-    lineup_artist_ids: list[ArtistId] = Field(default_factory=list, max_length=16)
+    lineup_artist_ids: list[ArtistId] = Field(default_factory=list, max_length=100)
     artist_id: ArtistId
 
 

@@ -29,7 +29,6 @@ export interface EnrichedSlot {
   pct: number;
   rationale: string;
   genres: string[];
-  fee: number;
   pinned: boolean;
 }
 
@@ -38,12 +37,6 @@ export function fmtMinClock(m: number): string {
   const h = Math.floor(norm / 60);
   const mm = norm % 60;
   return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-}
-
-export function fmtEur(n: number): string {
-  if (n >= 1_000_000) return `€${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1_000) return `€${Math.round(n / 1_000).toLocaleString()}k`;
-  return `€${Math.round(n).toLocaleString()}`;
 }
 
 function normalizeMin(m: number): number {
@@ -278,18 +271,11 @@ function extractMetrics(it: LineupIteration) {
   const obj = (rec?.objectives as Record<string, number | null> | undefined) ?? {};
   const sched = (rec?.schedule as Array<Record<string, unknown>> | undefined) ?? [];
   const exps = (rec?.explanations as Array<Record<string, unknown>> | undefined) ?? [];
-  const totalCost = Object.entries(it.artistCosts ?? {})
-    .filter(([id]) => it.artistIds.includes(id))
-    .reduce((acc, [, v]) => acc + (Number(v) || 0), 0);
   const maxPeak = exps.reduce((m, e) => Math.max(m, Number(e.peak_demand ?? 0)), 0);
-  const totalPeak = exps.reduce((sum, e) => sum + Number(e.peak_demand ?? 0), 0);
   return {
     artists: it.artistIds.length,
     sets: sched.length,
     days: it.days,
-    totalCost,
-    budgetLimit: it.budgetLimit ?? null,
-    costPerFan: totalPeak > 0 && totalCost > 0 ? totalCost / totalPeak : null,
     maxPeak,
     satisfaction: typeof obj.audience_satisfaction === 'number' ? obj.audience_satisfaction : null,
     distribution: typeof obj.audience_distribution === 'number' ? obj.audience_distribution : null,
@@ -336,16 +322,6 @@ export function CompareIterationsPanel({
       a: `${mA.artists} artists · ${mA.sets} sets`,
       b: `${mB.artists} artists · ${mB.sets} sets`,
       delta: `${mB.artists - mA.artists >= 0 ? '+' : ''}${mB.artists - mA.artists}`,
-    },
-    {
-      label: 'Total Booking Cost',
-      a: mA.totalCost > 0 ? fmtEur(mA.totalCost) : 'Unset',
-      b: mB.totalCost > 0 ? fmtEur(mB.totalCost) : 'Unset',
-      delta:
-        mA.totalCost > 0 || mB.totalCost > 0
-          ? `${mB.totalCost - mA.totalCost >= 0 ? '+' : '-'}${fmtEur(Math.abs(mB.totalCost - mA.totalCost))}`
-          : '—',
-      positive: mB.totalCost < mA.totalCost,
     },
     {
       label: 'Audience Satisfaction',
@@ -664,7 +640,6 @@ export function exportScheduleCSV(iterationName: string, slots: EnrichedSlot[]) 
     'Stage Capacity',
     'Modeled Peak',
     'Load %',
-    'Booking Fee EUR',
     'Pinned',
     'Rationale',
   ];
@@ -681,7 +656,6 @@ export function exportScheduleCSV(iterationName: string, slots: EnrichedSlot[]) 
         s.cap,
         Math.round(s.peak),
         `${s.pct}%`,
-        s.fee || 0,
         s.pinned ? 'YES' : 'NO',
         s.rationale,
       ]
@@ -715,7 +689,6 @@ export function exportSchedulePDF(
         <td><strong>${s.artist_name}</strong>${s.pinned ? ' [PINNED]' : ''}</td>
         <td>${s.stage_name}</td>
         <td style="font-family:monospace">${s.pct}% (${Math.round(s.peak).toLocaleString()} / ${s.cap.toLocaleString()})</td>
-        <td style="font-family:monospace">${s.fee > 0 ? fmtEur(s.fee) : '—'}</td>
         <td>${s.rationale}</td>
       </tr>`
     )
@@ -740,7 +713,7 @@ export function exportSchedulePDF(
   <div class="sub">Festival Production Call-Sheet · ${slots.length} scheduled sets · Generated ${new Date().toLocaleString()}</div>
   <table>
     <thead>
-      <tr><th>Day</th><th>Time</th><th>Artist</th><th>Stage</th><th>Modeled Load</th><th>Fee</th><th>Rationale</th></tr>
+      <tr><th>Day</th><th>Time</th><th>Artist</th><th>Stage</th><th>Modeled Load</th><th>Rationale</th></tr>
     </thead>
     <tbody>${rowsHtml}</tbody>
   </table>

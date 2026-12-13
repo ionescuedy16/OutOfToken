@@ -54,9 +54,9 @@ class SchedulePlan(Contract):
     day_count: Day
     operating_hours: list[TimeWindow] = Field(min_length=1, max_length=21)
     stage_hours: list[StageWindow] = Field(default_factory=list, max_length=112)
-    performances: list[PerformanceInput] = Field(min_length=1, max_length=20)
-    fixed: list[PlacementInput] = Field(default_factory=list, max_length=20)
-    original: list[PlacementInput] | None = Field(default=None, max_length=20)
+    performances: list[PerformanceInput] = Field(min_length=1, max_length=100)
+    fixed: list[PlacementInput] = Field(default_factory=list, max_length=100)
+    original: list[PlacementInput] | None = Field(default=None, max_length=100)
     stage_distances: list[StageDistance] = Field(default_factory=list, max_length=30)
     allow_repeat_artists: bool = False
     grid_minutes: int = Field(default=1, ge=1, le=30)

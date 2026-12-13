@@ -412,16 +412,21 @@ export function LineupOptimizerTab({
         }
         setRunStatus('');
 
-        // 2. Sort configured stages by ACTUAL current capacity (largest stage gets day's top headliners)
-        const stagesByCap = (
-          festival?.stages?.length
-            ? festival.stages.map((s) => ({ id: s.id, name: s.name, cap: Math.max(1000, s.capacity.value ?? 25000) }))
-            : [
-                { id: 'main', name: 'Main Stage', cap: 150000 },
-                { id: 'stage-2', name: 'Essence Stage', cap: 35000 },
-                { id: 'stage-3', name: 'Piațeta Stage', cap: 20000 },
-              ]
-        ).sort((a, b) => b.cap - a.cap);
+        // 2. Identify Main Stage (guaranteed >= 1 important headliner every day) and order remaining stages by capacity
+        const rawStages = festival?.stages?.length
+          ? festival.stages.map((s) => ({ id: s.id, name: s.name, cap: Math.max(1000, s.capacity.value ?? 25000) }))
+          : [
+              { id: 'main', name: 'Main Stage', cap: 150000 },
+              { id: 'stage-2', name: 'Essence Stage', cap: 35000 },
+              { id: 'stage-3', name: 'Piațeta Stage', cap: 20000 },
+            ];
+        const mainStage =
+          rawStages.find((s) => s.id === 'main' || s.name.toLowerCase().includes('main')) ??
+          [...rawStages].sort((a, b) => b.cap - a.cap)[0];
+        const secondaryStages = rawStages
+          .filter((s) => s.id !== mainStage.id)
+          .sort((a, b) => b.cap - a.cap);
+        const stagesByCap = [mainStage, ...secondaryStages];
 
         const maxDays = Math.max(1, Math.min(7, activeIteration.days));
 
@@ -439,6 +444,45 @@ export function LineupOptimizerTab({
           day = Math.max(1, Math.min(maxDays, day));
           dayBuckets.get(day)!.push(aid);
         });
+
+        // Guarantee every day has at least 1 important headliner if a day ended up empty or lacks a top act
+        const getScore = (aid: string) =>
+          rankMap.get(aid)?.importance_score ??
+          (baseByArtist.get(aid)?.peak_crowd
+            ? Math.round(Math.min(95, baseByArtist.get(aid)!.peak_crowd! / 1500))
+            : 35);
+
+        for (let d = 1; d <= maxDays; d++) {
+          const bucket = dayBuckets.get(d)!;
+          const topOnDay = bucket.length ? Math.max(...bucket.map(getScore)) : 0;
+          // If day is empty OR its strongest act is weak (< 65), borrow a high-importance unpinned act available on day d
+          if (bucket.length === 0 || topOnDay < 65) {
+            let bestDonor: { fromDay: number; aid: string; score: number } | null = null;
+            for (let od = 1; od <= maxDays; od++) {
+              if (od === d) continue;
+              const donorBucket = dayBuckets.get(od)!;
+              if (donorBucket.length <= 2) continue;
+              const sortedDonor = [...donorBucket].sort((a, b) => getScore(b) - getScore(a));
+              // Keep donor's #1 headliner, consider #2..#4 if available on day d and unpinned
+              for (const cand of sortedDonor.slice(1, 5)) {
+                if (activeIteration.pinnedSlots?.[cand]) continue;
+                const allowed = activeIteration.availableDays?.[cand];
+                if (allowed && allowed.length > 0 && !allowed.includes(d)) continue;
+                const sc = getScore(cand);
+                if (sc > topOnDay && (!bestDonor || sc > bestDonor.score)) {
+                  bestDonor = { fromDay: od, aid: cand, score: sc };
+                }
+              }
+            }
+            if (bestDonor) {
+              dayBuckets.set(
+                bestDonor.fromDay,
+                dayBuckets.get(bestDonor.fromDay)!.filter((x) => x !== bestDonor!.aid)
+              );
+              bucket.push(bestDonor.aid);
+            }
+          }
+        }
 
         const fmtListeners = (n: number | null | undefined) => {
           if (!n || n <= 0) return '';
@@ -478,16 +522,29 @@ export function LineupOptimizerTab({
             let chosenStage = pin ? stagesByCap.find((s) => s.id === pin.stage_id) : undefined;
             if (!chosenStage) {
               const frac = rankIdx / Math.max(1, totalOnDay);
-              if (stagesByCap.length === 1 || frac < 0.42) {
-                chosenStage = stagesByCap[0]; // Biggest stage -> Day's Headliners & Co-Headliners
+              if (rankIdx === 0 || stagesByCap.length === 1 || frac < 0.42) {
+                chosenStage = mainStage; // Day's #1 Headliner & top acts ALWAYS anchor Main Stage
               } else if (stagesByCap.length === 2 || frac < 0.76) {
-                chosenStage = stagesByCap[1]; // 2nd biggest stage -> Mid-Tier
+                chosenStage = stagesByCap[1]; // 2nd stage -> Mid-Tier
               } else {
                 chosenStage = stagesByCap[2]; // 3rd stage -> Openers / Support
               }
             }
             byStage.get(chosenStage.id)!.push({ aid, dayRank: rankIdx + 1, score });
           });
+
+          // Hard guarantee: if Main Stage still has 0 acts (e.g., #1 was pinned elsewhere), promote highest unpinned act to Main Stage
+          if ((byStage.get(mainStage.id)?.length ?? 0) === 0) {
+            for (const sec of secondaryStages) {
+              const list = byStage.get(sec.id) ?? [];
+              const idxUnpinned = list.findIndex((x) => !activeIteration.pinnedSlots?.[x.aid]);
+              if (idxUnpinned >= 0) {
+                const [promoted] = list.splice(idxUnpinned, 1);
+                byStage.get(mainStage.id)!.push(promoted);
+                break;
+              }
+            }
+          }
 
           // Schedule each stage's artists in ascending importance order so #1 headlines at peak night (~23:30–00:30)
           for (const st of stagesByCap) {

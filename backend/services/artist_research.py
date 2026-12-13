@@ -122,15 +122,17 @@ class ArtistResearchService:
                 candidates=self.manual.search(name) + self.demo.search(name) + self.history.search(name),
                 notices=["Offline demo mode · local and organizer records only."],
             )
+        use_cache = os.getenv("CROWDOS_RESEARCH_CACHE", "0").strip() == "1"
         key = normalize(name)
         with self.locks[hash(("search", key)) % len(self.locks)]:
-            data = self.store.get("artist_search", key)
+            data = self.store.get("artist_search", key) if use_cache else None
             if data is None:
                 result = self._provider_search(name)
-                self.store.put(
-                    "artist_search", key, result.model_dump(mode="json"),
-                    ttl=120 if result.notices else 1800,
-                )
+                if use_cache:
+                    self.store.put(
+                        "artist_search", key, result.model_dump(mode="json"),
+                        ttl=120 if result.notices else 1800,
+                    )
             else:
                 result = ArtistSearch.model_validate(data)
         candidates = result.candidates + self.manual.search(name) + self.demo.search(name)
@@ -316,9 +318,11 @@ class ArtistResearchService:
         artist_id = self._resolve(request, emit)
         key = self.profile_key(artist_id, request.country)
         source_urls = [str(url) for url in request.source_urls]
+        use_cache = os.getenv("CROWDOS_RESEARCH_CACHE", "0").strip() == "1"
         with self.locks[hash(("profile", key)) % len(self.locks)]:
-            # New organizer URLs always trigger a fresh run; page and extraction caches still apply.
-            if not refresh and not source_urls and (previous := self.cached(artist_id, request.country)) \
+            # By default (CROWDOS_RESEARCH_CACHE=0) always run fresh research so failed/partial runs never stick.
+            if use_cache and not refresh and not source_urls and (previous := self.cached(artist_id, request.country)) \
+                    and not any(p.status == "failed" for p in previous.providers) \
                     and self._reusable(previous.mode, mode) \
                     and DEPTH_RANK.get(previous.depth, 1) >= DEPTH_RANK[depth] \
                     and (mode not in {"ai", "hybrid"} or self.openai is None or previous.diagnostics is not None):

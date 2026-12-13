@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Account } from '../types';
 import {
+  getRememberedEmail,
   loginAccount,
   signupWithInvitation,
   verifyInvitationCode,
@@ -74,7 +75,7 @@ export function AuthScreen({ initialInviteCode = '', onAuthenticated }: AuthScre
   });
   const [loginEmail, setLoginEmail] = useState<string>(() => {
     try {
-      return localStorage.getItem(REMEMBER_EMAIL_KEY) ?? '';
+      return getRememberedEmail() || localStorage.getItem(REMEMBER_EMAIL_KEY) || '';
     } catch {
       return '';
     }
@@ -382,6 +383,16 @@ export function AuthScreen({ initialInviteCode = '', onAuthenticated }: AuthScre
                   className="w-full rounded-xl border border-[#DFDED7] bg-[#FAFAF7] px-3 py-2 text-sm text-[#141414] placeholder-[#8A8983] focus:border-[#141414] focus:bg-white focus:outline-none"
                 />
               </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[#4A4A46] select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[#141414]"
+                />
+                <span>Remember me (keep me signed in)</span>
+              </label>
 
               <button
                 type="submit"

@@ -34,6 +34,7 @@ import { IdeaStudioTab } from './components/IdeaStudioTab';
 import { IdeaGraphTab } from './components/IdeaGraphTab';
 import { ArtistResearchTab } from './components/ArtistResearchTab';
 import { LineupOptimizerTab } from './components/LineupOptimizerTab';
+import { DigitalTwinTab } from './components/DigitalTwinTab';
 import { BlueprintTab } from './components/BlueprintTab';
 import { MonitorTab } from './components/MonitorTab';
 import { StatisticsTab } from './components/StatisticsTab';
@@ -104,7 +105,7 @@ function normalizeWorkspace(ws: Workspace): Workspace {
     : ws.users!;
   const premiumFeatures =
     ws.id === 'ws-beach-please'
-      ? (['artist-research', 'lineup-optimizer'] as Workspace['premiumFeatures'])
+      ? (['artist-research', 'lineup-optimizer', 'digital-twin'] as Workspace['premiumFeatures'])
       : ws.premiumFeatures;
 
   return {
@@ -910,8 +911,9 @@ export function App() {
     }));
   };
 
-  const hasBeachPleasePremium = (feature: 'artist-research' | 'lineup-optimizer') =>
-    Boolean(activeWorkspace.premiumFeatures?.includes(feature));
+  const hasBeachPleasePremium = (
+    feature: 'artist-research' | 'lineup-optimizer' | 'digital-twin'
+  ) => Boolean(activeWorkspace.premiumFeatures?.includes(feature));
 
   if (authLoading) {
     return (
@@ -944,7 +946,8 @@ export function App() {
     (adminTab === 'statistics' && currentUser.role === 'member') ||
     (adminTab === 'accounts' && currentUser.role !== 'admin') ||
     (adminTab === 'artist-research' && !hasBeachPleasePremium('artist-research')) ||
-    (adminTab === 'lineup-optimizer' && !hasBeachPleasePremium('lineup-optimizer'))
+    (adminTab === 'lineup-optimizer' && !hasBeachPleasePremium('lineup-optimizer')) ||
+    (adminTab === 'digital-twin' && !hasBeachPleasePremium('digital-twin'))
       ? 'studio'
       : adminTab;
 
@@ -1066,6 +1069,23 @@ export function App() {
               lab={activeFestivalLab}
               onUpdateLab={handleUpdateFestivalLab}
               onGoToArtistResearch={() => setAdminTab('artist-research')}
+              onGoToDigitalTwin={
+                hasBeachPleasePremium('digital-twin')
+                  ? () => setAdminTab('digital-twin')
+                  : undefined
+              }
+            />
+          ) : effectiveTab === 'digital-twin' ? (
+            <DigitalTwinTab
+              workspaceName={activeWorkspace.name}
+              lab={activeFestivalLab}
+              onSelectIteration={(iterationId) =>
+                handleUpdateFestivalLab((prev) => ({
+                  ...prev,
+                  activeIterationId: iterationId,
+                }))
+              }
+              onGoToOptimizer={() => setAdminTab('lineup-optimizer')}
             />
           ) : effectiveTab === 'monitor' ? (
             <MonitorTab

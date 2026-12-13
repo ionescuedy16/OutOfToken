@@ -13,6 +13,7 @@ import {
   Network,
   Search,
   Calendar,
+  Map as MapIcon,
   BarChart3,
   Users,
 } from 'lucide-react';
@@ -27,7 +28,8 @@ export type AdminTab =
   | 'blueprint'
   | 'monitor'
   | 'artist-research'
-  | 'lineup-optimizer';
+  | 'lineup-optimizer'
+  | 'digital-twin';
 
 interface SidebarProps {
   workspaces: Workspace[];
@@ -152,6 +154,21 @@ export function Sidebar({
             active: adminTab === 'lineup-optimizer',
             onClick: () => {
               onNavigate('lineup-optimizer');
+              onCloseMobile();
+            },
+          },
+        ]
+      : []),
+    ...(hasPremium('digital-twin')
+      ? [
+          {
+            key: 'digital-twin' as AdminTab,
+            label: 'NIBIRU 3D Map',
+            suffix: '(plus)',
+            icon: MapIcon,
+            active: adminTab === 'digital-twin',
+            onClick: () => {
+              onNavigate('digital-twin');
               onCloseMobile();
             },
           },

@@ -1,0 +1,2425 @@
+{
+ "meta": {
+  "description": "NIBIRU zones. Names/letters come from the official map legend 2026 (VERIFIED). Polygons are hand-traced from the official map in a 2576x1352 px reference frame (ESTIMATED, not surveyed). Capacity = estimated area x planningDensity, a configurable simulation parameter (ESTIMATED), never a certified capacity.",
+  "sourceMap": "https://nibiru.net/harta/harta-oficiala-2026-v2.webp",
+  "sourcePromenade": "https://nibiru.net/en/promenade"
+ },
+ "zones": [
+  {
+   "id": "arena",
+   "name": "NIBIRU Arena",
+   "legend": "A",
+   "category": "stage",
+   "polygon": [
+    [
+     1600,
+     900
+    ],
+    [
+     1885,
+     900
+    ],
+    [
+     1905,
+     1110
+    ],
+    [
+     1935,
+     1150
+    ],
+    [
+     1885,
+     1195
+    ],
+    [
+     1610,
+     1195
+    ],
+    [
+     1555,
+     1150
+    ],
+    [
+     1590,
+     1100
+    ]
+   ],
+   "connectors": [
+    "a1",
+    "a2",
+    "a3"
+   ],
+   "planningDensity": 1.8,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "paidVenue": true,
+   "model": {
+    "type": "arenaStage",
+    "stage": [
+     1745,
+     1150
+    ],
+    "faceTo": [
+     1745,
+     950
+    ],
+    "width": 230,
+    "vip": [
+     [
+      1625,
+      1040
+     ],
+     [
+      1862,
+      1040
+     ]
+    ]
+   },
+   "description": "Main festival arena in the south of the resort. Hosts ticketed festivals.",
+   "facts": [
+    {
+     "label": "Access",
+     "value": "Separate ticket, not included in the Promenade ticket",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    },
+    {
+     "label": "2027 festivals listed",
+     "value": "STARDUST (13-15 Aug), Rock Days",
+     "status": "VERIFIED",
+     "source": "nibiru.net"
+    }
+   ]
+  },
+  {
+   "id": "center_stage",
+   "name": "NIBIRU Center Stage",
+   "legend": "B",
+   "category": "stage",
+   "polygon": [
+    [
+     1990,
+     450
+    ],
+    [
+     2110,
+     395
+    ],
+    [
+     2165,
+     418
+    ],
+    [
+     2245,
+     498
+    ],
+    [
+     2200,
+     540
+    ],
+    [
+     2130,
+     600
+    ],
+    [
+     2040,
+     600
+    ],
+    [
+     1995,
+     540
+    ]
+   ],
+   "connectors": [
+    "b1",
+    "b2"
+   ],
+   "planningDensity": 1.6,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "centerStage",
+    "stage": [
+     2195,
+     440
+    ],
+    "faceTo": [
+     2080,
+     530
+    ],
+    "width": 150
+   },
+   "description": "Open-air stage at the north-east end of the Promenade with daily evening concerts.",
+   "facts": [
+    {
+     "label": "Concerts",
+     "value": "Daily, included in the Promenade ticket",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "beraria",
+   "name": "Berăria NIBIRU by Ursus",
+   "legend": "C",
+   "category": "venue",
+   "polygon": [
+    [
+     1120,
+     425
+    ],
+    [
+     1255,
+     425
+    ],
+    [
+     1258,
+     575
+    ],
+    [
+     1120,
+     575
+    ]
+   ],
+   "connectors": [
+    "n2",
+    "w3"
+   ],
+   "planningDensity": 1.0,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "paidVenue": true,
+   "model": {
+    "type": "beerHall",
+    "center": [
+     1188,
+     470
+    ],
+    "size": [
+     125,
+     80
+    ],
+    "terrace": [
+     1188,
+     540
+    ]
+   },
+   "description": "Beer garden with live music near the north-west access.",
+   "facts": [
+    {
+     "label": "Access",
+     "value": "Not included in the Promenade ticket",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "the_fool",
+   "name": "The Fool Stand-Up Comedy",
+   "legend": "D",
+   "category": "venue",
+   "polygon": [
+    [
+     1885,
+     820
+    ],
+    [
+     1985,
+     820
+    ],
+    [
+     1995,
+     885
+    ],
+    [
+     1885,
+     890
+    ]
+   ],
+   "connectors": [
+    "d1"
+   ],
+   "planningDensity": 1.2,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "comedyTent",
+    "center": [
+     1932,
+     862
+    ],
+    "radius": 42,
+    "faceTo": [
+     1932,
+     820
+    ]
+   },
+   "description": "Stand-up comedy venue with a semicircular seating area.",
+   "facts": []
+  },
+  {
+   "id": "space_theatre",
+   "name": "NIBIRU Space Theatre",
+   "legend": "I",
+   "category": "attraction",
+   "polygon": [
+    [
+     1840,
+     715
+    ],
+    [
+     1905,
+     715
+    ],
+    [
+     1910,
+     800
+    ],
+    [
+     1840,
+     800
+    ]
+   ],
+   "connectors": [
+    "c7"
+   ],
+   "planningDensity": 0.9,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "dome",
+    "center": [
+     1872,
+     757
+    ],
+    "radius": 30
+   },
+   "description": "Geodesic-dome theatre. Location matched to the legend letter I on the map (ESTIMATED).",
+   "facts": [
+    {
+     "label": "Immersive content",
+     "value": "MINA immersive projections listed among culture experiences",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "piateta",
+   "name": "Piațeta NIBIRU",
+   "legend": "V",
+   "category": "stage",
+   "polygon": [
+    [
+     1912,
+     700
+    ],
+    [
+     1995,
+     700
+    ],
+    [
+     1995,
+     800
+    ],
+    [
+     1912,
+     800
+    ]
+   ],
+   "connectors": [
+    "v1",
+    "c6"
+   ],
+   "planningDensity": 1.4,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "plaza",
+    "center": [
+     1953,
+     750
+    ],
+    "size": [
+     78,
+     92
+    ],
+    "stage": [
+     1953,
+     712
+    ],
+    "faceTo": [
+     1953,
+     760
+    ]
+   },
+   "description": "Small square and music spot in the heart of the Promenade.",
+   "facts": []
+  },
+  {
+   "id": "eclipse",
+   "name": "Eclipse Music Spot",
+   "legend": "R",
+   "category": "bar",
+   "polygon": [
+    [
+     1740,
+     596
+    ],
+    [
+     1812,
+     596
+    ],
+    [
+     1812,
+     630
+    ],
+    [
+     1740,
+     630
+    ]
+   ],
+   "connectors": [
+    "c5",
+    "c2"
+   ],
+   "planningDensity": 1.0,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "smallStage",
+    "center": [
+     1776,
+     612
+    ],
+    "faceTo": [
+     1776,
+     640
+    ]
+   },
+   "description": "Music spot listed under Music Spot in the map legend.",
+   "facts": []
+  },
+  {
+   "id": "domeniile_mitroi",
+   "name": "Domeniile Mitroi",
+   "legend": "S",
+   "category": "bar",
+   "polygon": [
+    [
+     1490,
+     395
+    ],
+    [
+     1545,
+     395
+    ],
+    [
+     1545,
+     435
+    ],
+    [
+     1490,
+     435
+    ]
+   ],
+   "connectors": [
+    "n5"
+   ],
+   "planningDensity": 1.0,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "kiosk",
+    "center": [
+     1517,
+     412
+    ],
+    "size": [
+     40,
+     24
+    ],
+    "color": "#7a1f6e"
+   },
+   "description": "Wine bar / music spot on the north Promenade.",
+   "facts": []
+  },
+  {
+   "id": "the_bus",
+   "name": "The Bus",
+   "legend": "T",
+   "category": "bar",
+   "polygon": [
+    [
+     1385,
+     645
+    ],
+    [
+     1440,
+     645
+    ],
+    [
+     1440,
+     700
+    ],
+    [
+     1385,
+     700
+    ]
+   ],
+   "connectors": [
+    "p1"
+   ],
+   "planningDensity": 1.0,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "bus",
+    "center": [
+     1412,
+     670
+    ],
+    "yaw": 0
+   },
+   "description": "Music spot built around a converted bus (shape ESTIMATED from the legend name).",
+   "facts": []
+  },
+  {
+   "id": "hype_play",
+   "name": "Hype Play",
+   "legend": "E",
+   "category": "attraction",
+   "polygon": [
+    [
+     1900,
+     930
+    ],
+    [
+     2105,
+     930
+    ],
+    [
+     2110,
+     1195
+    ],
+    [
+     1905,
+     1200
+    ]
+   ],
+   "connectors": [
+    "h1",
+    "h4",
+    "e6"
+   ],
+   "planningDensity": 0.7,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "hypePlay",
+    "center": [
+     2002,
+     1062
+    ]
+   },
+   "description": "Interactive play universe for families, south-east of the Promenade.",
+   "facts": [
+    {
+     "label": "Concept",
+     "value": "Interactive Hype Play universe for families and kids",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "amusement_park",
+   "name": "Parc de Distracții",
+   "legend": "F",
+   "category": "attraction",
+   "polygon": [
+    [
+     1250,
+     285
+    ],
+    [
+     1480,
+     285
+    ],
+    [
+     1495,
+     395
+    ],
+    [
+     1460,
+     402
+    ],
+    [
+     1330,
+     398
+    ],
+    [
+     1250,
+     410
+    ]
+   ],
+   "connectors": [
+    "n3",
+    "n4"
+   ],
+   "planningDensity": 0.6,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "amusementPark",
+    "carousel": [
+     1422,
+     325
+    ],
+    "swing": [
+     1350,
+     362
+    ],
+    "pendulum": [
+     1290,
+     392
+    ],
+    "bumper": [
+     1347,
+     312
+    ]
+   },
+   "description": "Amusement park with carousels, swing ride, pendulum and electric cars.",
+   "facts": [
+    {
+     "label": "Rides",
+     "value": "Carousels, Fly Tour, pendulum ride, electric cars",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "ferris_wheel",
+   "name": "Roata Panoramică (Ferris Wheel)",
+   "legend": "H",
+   "category": "attraction",
+   "polygon": [
+    [
+     1295,
+     575
+    ],
+    [
+     1390,
+     575
+    ],
+    [
+     1390,
+     622
+    ],
+    [
+     1295,
+     622
+    ]
+   ],
+   "connectors": [
+    "w2",
+    "p1"
+   ],
+   "planningDensity": 0.8,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "ferrisWheel",
+    "center": [
+     1340,
+     598
+    ],
+    "axisTo": [
+     1340,
+     640
+    ],
+    "height": 40
+   },
+   "description": "Panoramic Ferris wheel. On the top-down map it is drawn as a row of gondolas at legend H; the 3D wheel is reconstructed from the verified 40 m height.",
+   "facts": [
+    {
+     "label": "Height",
+     "value": "40 m",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "planets_museum",
+   "name": "Muzeul Planetelor",
+   "legend": "G",
+   "category": "attraction",
+   "polygon": [
+    [
+     1150,
+     710
+    ],
+    [
+     1380,
+     705
+    ],
+    [
+     1450,
+     700
+    ],
+    [
+     1570,
+     690
+    ],
+    [
+     1575,
+     960
+    ],
+    [
+     1480,
+     1005
+    ],
+    [
+     1150,
+     1010
+    ],
+    [
+     1125,
+     860
+    ]
+   ],
+   "connectors": [
+    "pk1",
+    "pk2",
+    "pk3",
+    "pk6",
+    "pk4"
+   ],
+   "planningDensity": 0.5,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "planets",
+    "planets": [
+     {
+      "p": [
+       1215,
+       815
+      ],
+      "r": 38,
+      "kind": "sun"
+     },
+     {
+      "p": [
+       1415,
+       725
+      ],
+      "r": 22,
+      "kind": "banded",
+      "c1": "#7a4a3a",
+      "c2": "#c08a6a"
+     },
+     {
+      "p": [
+       1358,
+       786
+      ],
+      "r": 16,
+      "kind": "plain",
+      "c1": "#bfe3da",
+      "c2": "#7fb5a8"
+     },
+     {
+      "p": [
+       1487,
+       718
+      ],
+      "r": 18,
+      "kind": "plain",
+      "c1": "#f3d97a",
+      "c2": "#e1bf4e"
+     },
+     {
+      "p": [
+       1445,
+       792
+      ],
+      "r": 30,
+      "kind": "plain",
+      "c1": "#e84f9a",
+      "c2": "#b0306d"
+     },
+     {
+      "p": [
+       1527,
+       818
+      ],
+      "r": 28,
+      "kind": "banded",
+      "c1": "#8a6a32",
+      "c2": "#d4a85a"
+     },
+     {
+      "p": [
+       1432,
+       878
+      ],
+      "r": 23,
+      "kind": "banded",
+      "c1": "#9aa0d8",
+      "c2": "#d8dcf5"
+     },
+     {
+      "p": [
+       1522,
+       915
+      ],
+      "r": 17,
+      "kind": "plain",
+      "c1": "#3c46b0",
+      "c2": "#2a3080"
+     },
+     {
+      "p": [
+       1176,
+       960
+      ],
+      "r": 20,
+      "kind": "ringed",
+      "c1": "#d9d0c0",
+      "c2": "#a89c88"
+     },
+     {
+      "p": [
+       1325,
+       988
+      ],
+      "r": 32,
+      "kind": "banded",
+      "c1": "#6e2a2a",
+      "c2": "#b0706a"
+     }
+    ]
+   },
+   "description": "Outdoor planets museum: oversized planet sculptures in the central park.",
+   "facts": [
+    {
+     "label": "Content",
+     "value": "Astronomy exhibits",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    },
+    {
+     "label": "Planet sizes",
+     "value": "Stylised sculptures, scaled from map drawing",
+     "status": "ESTIMATED",
+     "source": "official map"
+    }
+   ]
+  },
+  {
+   "id": "south_park",
+   "name": "Park Lawn & Pavilion Tent",
+   "legend": null,
+   "category": "relaxation",
+   "polygon": [
+    [
+     1065,
+     1015
+    ],
+    [
+     1480,
+     1012
+    ],
+    [
+     1560,
+     1030
+    ],
+    [
+     1470,
+     1235
+    ],
+    [
+     1090,
+     1240
+    ],
+    [
+     1060,
+     1150
+    ]
+   ],
+   "connectors": [
+    "pk4",
+    "lw1"
+   ],
+   "planningDensity": 0.4,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "pavilionTent",
+    "center": [
+     1195,
+     1138
+    ],
+    "radius": 55
+   },
+   "description": "Large lawn with a striped pavilion tent. The tent is drawn on the map but not named in the legend.",
+   "facts": [
+    {
+     "label": "Tent name",
+     "value": "Not named in the map legend",
+     "status": "UNAVAILABLE",
+     "source": "official map"
+    }
+   ]
+  },
+  {
+   "id": "gardens",
+   "name": "Promenade Gardens",
+   "legend": null,
+   "category": "relaxation",
+   "polygon": [
+    [
+     1652,
+     715
+    ],
+    [
+     1835,
+     715
+    ],
+    [
+     1835,
+     900
+    ],
+    [
+     1652,
+     900
+    ]
+   ],
+   "connectors": [
+    "m1",
+    "m2",
+    "pw1"
+   ],
+   "planningDensity": 0.5,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "lawn"
+   },
+   "description": "Landscaped lawns and paths between the Promenade and the Arena.",
+   "facts": [
+    {
+     "label": "Planting",
+     "value": "Over 5,000 trees & plants across the Promenade",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "zipline",
+   "name": "Tiroliana Lidl (Zipline)",
+   "legend": "J",
+   "category": "attraction",
+   "polygon": [
+    [
+     1440,
+     628
+    ],
+    [
+     1482,
+     628
+    ],
+    [
+     1482,
+     662
+    ],
+    [
+     1440,
+     662
+    ]
+   ],
+   "connectors": [
+    "p2"
+   ],
+   "planningDensity": 1.0,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "zipline",
+    "from": [
+     1458,
+     645
+    ],
+    "to": [
+     1590,
+     783
+    ]
+   },
+   "description": "Zipline cable. Start and landing points traced from the map line ending at legend J.",
+   "facts": [
+    {
+     "label": "Attraction",
+     "value": "Zipline listed on the Promenade page",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "internet_cafe",
+   "name": "Internet Café: Aryo Gaming / No Name Lounge",
+   "legend": "K",
+   "category": "attraction",
+   "polygon": [
+    [
+     2015,
+     680
+    ],
+    [
+     2060,
+     680
+    ],
+    [
+     2060,
+     720
+    ],
+    [
+     2015,
+     720
+    ]
+   ],
+   "connectors": [
+    "e2"
+   ],
+   "planningDensity": 0.8,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "kiosk",
+    "center": [
+     2037,
+     700
+    ],
+    "size": [
+     40,
+     32
+    ],
+    "color": "#3a2a7a",
+    "screen": true
+   },
+   "description": "Gaming café and lounge.",
+   "facts": [
+    {
+     "label": "Offer",
+     "value": "Gaming Café and VR simulators",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "expo_reptile",
+   "name": "Expo Reptile",
+   "legend": "L",
+   "category": "attraction",
+   "polygon": [
+    [
+     1312,
+     675
+    ],
+    [
+     1372,
+     675
+    ],
+    [
+     1372,
+     712
+    ],
+    [
+     1312,
+     712
+    ]
+   ],
+   "connectors": [
+    "pk1"
+   ],
+   "planningDensity": 0.8,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "dome",
+    "center": [
+     1342,
+     694
+    ],
+    "radius": 17,
+    "color": "#f2a48c"
+   },
+   "description": "Reptile exhibition pavilion.",
+   "facts": []
+  },
+  {
+   "id": "tattoo",
+   "name": "Soundwaves Tattoo",
+   "legend": "M",
+   "category": "retail",
+   "polygon": [
+    [
+     2060,
+     705
+    ],
+    [
+     2105,
+     705
+    ],
+    [
+     2105,
+     745
+    ],
+    [
+     2060,
+     745
+    ]
+   ],
+   "connectors": [
+    "e3"
+   ],
+   "planningDensity": 0.5,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "kiosk",
+    "center": [
+     2082,
+     725
+    ],
+    "size": [
+     36,
+     28
+    ],
+    "color": "#5b2a63"
+   },
+   "description": "Tattoo studio.",
+   "facts": []
+  },
+  {
+   "id": "codite",
+   "name": "Codițe Afro by Nazra",
+   "legend": "N",
+   "category": "retail",
+   "polygon": [
+    [
+     1830,
+     640
+    ],
+    [
+     1880,
+     640
+    ],
+    [
+     1880,
+     670
+    ],
+    [
+     1830,
+     670
+    ]
+   ],
+   "connectors": [
+    "c5"
+   ],
+   "planningDensity": 0.5,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "kiosk",
+    "center": [
+     1855,
+     655
+    ],
+    "size": [
+     36,
+     22
+    ],
+    "color": "#8b2f7d"
+   },
+   "description": "Braiding / hair stand.",
+   "facts": []
+  },
+  {
+   "id": "basketball",
+   "name": "Teren de Baschet by BT",
+   "legend": "O",
+   "category": "sport",
+   "polygon": [
+    [
+     1518,
+     522
+    ],
+    [
+     1585,
+     522
+    ],
+    [
+     1585,
+     582
+    ],
+    [
+     1518,
+     582
+    ]
+   ],
+   "connectors": [
+    "n6",
+    "p2"
+   ],
+   "planningDensity": 0.25,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "court",
+    "kind": "basketball",
+    "center": [
+     1551,
+     552
+    ],
+    "size": [
+     64,
+     56
+    ]
+   },
+   "description": "Outdoor basketball court.",
+   "facts": [
+    {
+     "label": "Court",
+     "value": "Official outdoor basketball court",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "padel",
+   "name": "Terenuri de Padel by Lidl",
+   "legend": "P",
+   "category": "sport",
+   "polygon": [
+    [
+     1590,
+     522
+    ],
+    [
+     1655,
+     522
+    ],
+    [
+     1655,
+     582
+    ],
+    [
+     1590,
+     582
+    ]
+   ],
+   "connectors": [
+    "n6",
+    "c1"
+   ],
+   "planningDensity": 0.2,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "court",
+    "kind": "padel",
+    "center": [
+     1622,
+     552
+    ],
+    "size": [
+     62,
+     56
+    ]
+   },
+   "description": "Padel courts.",
+   "facts": [
+    {
+     "label": "Courts",
+     "value": "2 professional padel courts",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "roller_rink",
+   "name": "Roller Rink by Energy Games",
+   "legend": "Q",
+   "category": "attraction",
+   "polygon": [
+    [
+     1208,
+     668
+    ],
+    [
+     1197,
+     693
+    ],
+    [
+     1172,
+     704
+    ],
+    [
+     1147,
+     693
+    ],
+    [
+     1136,
+     668
+    ],
+    [
+     1147,
+     643
+    ],
+    [
+     1172,
+     632
+    ],
+    [
+     1197,
+     643
+    ]
+   ],
+   "connectors": [
+    "q1"
+   ],
+   "planningDensity": 0.5,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "rink",
+    "center": [
+     1172,
+     668
+    ],
+    "radius": 35
+   },
+   "description": "Roller skating rink.",
+   "facts": [
+    {
+     "label": "Attraction",
+     "value": "Roller rink listed on the Promenade page",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "promenade",
+   "name": "NIBIRU Promenade (Boulevard)",
+   "legend": null,
+   "category": "promenade",
+   "polygon": [
+    [
+     1260,
+     440
+    ],
+    [
+     1550,
+     432
+    ],
+    [
+     1960,
+     440
+    ],
+    [
+     1995,
+     500
+    ],
+    [
+     1960,
+     515
+    ],
+    [
+     1550,
+     512
+    ],
+    [
+     1300,
+     505
+    ],
+    [
+     1260,
+     490
+    ]
+   ],
+   "connectors": [
+    "n3",
+    "n4",
+    "n5",
+    "n6",
+    "n7",
+    "n8",
+    "n9",
+    "n10"
+   ],
+   "planningDensity": 1.2,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "boulevard",
+    "umbrellas": [
+     [
+      1395,
+      465
+     ],
+     [
+      1480,
+      465
+     ],
+     [
+      1560,
+      463
+     ],
+     [
+      1690,
+      462
+     ],
+     [
+      1810,
+      470
+     ],
+     [
+      1890,
+      476
+     ]
+    ]
+   },
+   "description": "Main pedestrian boulevard linking the north-west access, food rows and the Center Stage.",
+   "facts": [
+    {
+     "label": "Promenade size",
+     "value": "Over 50,000 sqm (whole Promenade)",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    },
+    {
+     "label": "Opening",
+     "value": "Every day from 17:00",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "food_north",
+   "name": "Food Corner North (1-13)",
+   "legend": null,
+   "category": "food",
+   "polygon": [
+    [
+     1550,
+     385
+    ],
+    [
+     1928,
+     385
+    ],
+    [
+     1928,
+     428
+    ],
+    [
+     1550,
+     428
+    ]
+   ],
+   "connectors": [
+    "n6",
+    "n7",
+    "n8",
+    "n9"
+   ],
+   "planningDensity": 0.9,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "stalls",
+    "rows": [
+     {
+      "from": [
+       1560,
+       405
+      ],
+      "to": [
+       1920,
+       405
+      ],
+      "count": 13
+     }
+    ],
+    "color": "#e86ab8"
+   },
+   "description": "Row of food stalls along the north edge of the Promenade (Food Corner numbers 1-13 on the map).",
+   "facts": [
+    {
+     "label": "Food concepts",
+     "value": "Over 20 food concepts; over 30 restaurants and cafés",
+     "status": "VERIFIED",
+     "source": "nibiru.net/en/promenade"
+    }
+   ]
+  },
+  {
+   "id": "food_west",
+   "name": "Food Row West",
+   "legend": null,
+   "category": "food",
+   "polygon": [
+    [
+     1300,
+     400
+    ],
+    [
+     1488,
+     400
+    ],
+    [
+     1488,
+     438
+    ],
+    [
+     1300,
+     438
+    ]
+   ],
+   "connectors": [
+    "n4",
+    "n5"
+   ],
+   "planningDensity": 0.9,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "stalls",
+    "rows": [
+     {
+      "from": [
+       1340,
+       420
+      ],
+      "to": [
+       1480,
+       420
+      ],
+      "count": 6
+     }
+    ],
+    "color": "#f08cc4"
+   },
+   "description": "Food stalls south of the amusement park.",
+   "facts": []
+  },
+  {
+   "id": "food_central",
+   "name": "Food Corner Central",
+   "legend": null,
+   "category": "food",
+   "polygon": [
+    [
+     1680,
+     525
+    ],
+    [
+     1912,
+     540
+    ],
+    [
+     1912,
+     594
+    ],
+    [
+     1680,
+     592
+    ]
+   ],
+   "connectors": [
+    "c1",
+    "c2",
+    "c3"
+   ],
+   "planningDensity": 0.9,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "stalls",
+    "rows": [
+     {
+      "from": [
+       1700,
+       558
+      ],
+      "to": [
+       1900,
+       565
+      ],
+      "count": 9
+     },
+     {
+      "from": [
+       1700,
+       585
+      ],
+      "to": [
+       1900,
+       588
+      ],
+      "count": 9
+     }
+    ],
+    "color": "#e86ab8"
+   },
+   "description": "Central food court block (Food Corner numbers 18-27, 49-53 on the map).",
+   "facts": []
+  },
+  {
+   "id": "fashion_street",
+   "name": "Fashion Street",
+   "legend": null,
+   "category": "retail",
+   "polygon": [
+    [
+     1680,
+     632
+    ],
+    [
+     1912,
+     632
+    ],
+    [
+     1912,
+     700
+    ],
+    [
+     1680,
+     700
+    ]
+   ],
+   "connectors": [
+    "c4",
+    "c5"
+   ],
+   "planningDensity": 0.7,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "stalls",
+    "rows": [
+     {
+      "from": [
+       1690,
+       645
+      ],
+      "to": [
+       1905,
+       648
+      ],
+      "count": 12
+     },
+     {
+      "from": [
+       1690,
+       682
+      ],
+      "to": [
+       1890,
+       682
+      ],
+      "count": 8
+     }
+    ],
+    "color": "#b85cd6"
+   },
+   "description": "Fashion and retail stands (Fashion Street 1-27 in the map legend), mixed with food stalls 41-47.",
+   "facts": []
+  },
+  {
+   "id": "food_east",
+   "name": "Food & Shops East",
+   "legend": null,
+   "category": "food",
+   "polygon": [
+    [
+     1995,
+     610
+    ],
+    [
+     2095,
+     640
+    ],
+    [
+     2115,
+     700
+    ],
+    [
+     2110,
+     820
+    ],
+    [
+     2000,
+     820
+    ]
+   ],
+   "connectors": [
+    "e1",
+    "e2",
+    "e3"
+   ],
+   "planningDensity": 0.9,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "stalls",
+    "rows": [
+     {
+      "from": [
+       2010,
+       640
+      ],
+      "to": [
+       2085,
+       690
+      ],
+      "count": 5
+     },
+     {
+      "from": [
+       2010,
+       760
+      ],
+      "to": [
+       2095,
+       790
+      ],
+      "count": 5
+     }
+    ],
+    "color": "#e86ab8"
+   },
+   "description": "Food stalls 27-37 and fashion stands 1-5 east of Piațeta.",
+   "facts": []
+  },
+  {
+   "id": "partner_village",
+   "name": "Partner Activations",
+   "legend": null,
+   "category": "retail",
+   "polygon": [
+    [
+     1395,
+     490
+    ],
+    [
+     1512,
+     490
+    ],
+    [
+     1512,
+     612
+    ],
+    [
+     1400,
+     612
+    ]
+   ],
+   "connectors": [
+    "n4",
+    "p1"
+   ],
+   "planningDensity": 0.7,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "stalls",
+    "rows": [
+     {
+      "from": [
+       1405,
+       510
+      ],
+      "to": [
+       1505,
+       510
+      ],
+      "count": 4
+     },
+     {
+      "from": [
+       1405,
+       590
+      ],
+      "to": [
+       1505,
+       592
+      ],
+      "count": 4
+     }
+    ],
+    "color": "#ff4fa8"
+   },
+   "description": "Cluster of partner stands (pink letters J-U, A, R, Q on the map).",
+   "facts": []
+  },
+  {
+   "id": "bar_center",
+   "name": "Bar · Center Stage",
+   "legend": null,
+   "category": "bar",
+   "polygon": [
+    [
+     2060,
+     570
+    ],
+    [
+     2110,
+     570
+    ],
+    [
+     2110,
+     610
+    ],
+    [
+     2060,
+     610
+    ]
+   ],
+   "connectors": [
+    "b2"
+   ],
+   "planningDensity": 1.0,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "kiosk",
+    "center": [
+     2085,
+     590
+    ],
+    "size": [
+     36,
+     24
+    ],
+    "color": "#7a1f6e",
+    "bar": true
+   },
+   "description": "Bar next to the Center Stage audience area.",
+   "facts": []
+  },
+  {
+   "id": "bar_bus",
+   "name": "Bar · Park Gate",
+   "legend": null,
+   "category": "bar",
+   "polygon": [
+    [
+     1495,
+     640
+    ],
+    [
+     1535,
+     640
+    ],
+    [
+     1535,
+     680
+    ],
+    [
+     1495,
+     680
+    ]
+   ],
+   "connectors": [
+    "p2"
+   ],
+   "planningDensity": 1.0,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "kiosk",
+    "center": [
+     1515,
+     660
+    ],
+    "size": [
+     30,
+     24
+    ],
+    "color": "#7a1f6e",
+    "bar": true
+   },
+   "description": "Bar at the park entrance near The Bus.",
+   "facts": []
+  },
+  {
+   "id": "lidl_store",
+   "name": "Magazin Lidl",
+   "legend": "E",
+   "category": "retail",
+   "polygon": [
+    [
+     2240,
+     525
+    ],
+    [
+     2345,
+     525
+    ],
+    [
+     2345,
+     605
+    ],
+    [
+     2240,
+     605
+    ]
+   ],
+   "connectors": [
+    "l1"
+   ],
+   "planningDensity": 0.5,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "store",
+    "center": [
+     2292,
+     563
+    ],
+    "size": [
+     95,
+     70
+    ]
+   },
+   "description": "Lidl store (partner E on the map).",
+   "facts": []
+  },
+  {
+   "id": "medical",
+   "name": "Medical Point (Spital)",
+   "legend": null,
+   "category": "facility",
+   "polygon": [
+    [
+     1045,
+     585
+    ],
+    [
+     1135,
+     585
+    ],
+    [
+     1135,
+     700
+    ],
+    [
+     1045,
+     700
+    ]
+   ],
+   "connectors": [
+    "w3"
+   ],
+   "planningDensity": 0.1,
+   "areaConfidence": "traced",
+   "simulated": true,
+   "model": {
+    "type": "medical",
+    "center": [
+     1090,
+     640
+    ],
+    "size": [
+     85,
+     108
+    ]
+   },
+   "description": "Medical facility shown with the hospital symbol on the map.",
+   "facts": [],
+   "attractionWeight": 0.003
+  },
+  {
+   "id": "wc_west",
+   "name": "Toilets · West",
+   "legend": null,
+   "category": "facility",
+   "polygon": [
+    [
+     1060,
+     455
+    ],
+    [
+     1110,
+     455
+    ],
+    [
+     1110,
+     505
+    ],
+    [
+     1060,
+     505
+    ]
+   ],
+   "connectors": [
+    "n2"
+   ],
+   "planningDensity": 0.6,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "toilet",
+    "center": [
+     1085,
+     480
+    ],
+    "size": [
+     36,
+     46
+    ]
+   },
+   "description": "Toilet block.",
+   "facts": []
+  },
+  {
+   "id": "wc_north",
+   "name": "Toilets · North",
+   "legend": null,
+   "category": "facility",
+   "polygon": [
+    [
+     1930,
+     385
+    ],
+    [
+     1995,
+     385
+    ],
+    [
+     1995,
+     430
+    ],
+    [
+     1930,
+     430
+    ]
+   ],
+   "connectors": [
+    "n10"
+   ],
+   "planningDensity": 0.6,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "toilet",
+    "center": [
+     1962,
+     405
+    ],
+    "size": [
+     60,
+     36
+    ]
+   },
+   "description": "Toilet block.",
+   "facts": []
+  },
+  {
+   "id": "wc_arena",
+   "name": "Toilets · Arena",
+   "legend": null,
+   "category": "facility",
+   "polygon": [
+    [
+     1845,
+     980
+    ],
+    [
+     1890,
+     980
+    ],
+    [
+     1890,
+     1020
+    ],
+    [
+     1845,
+     1020
+    ]
+   ],
+   "connectors": [
+    "a3"
+   ],
+   "planningDensity": 0.6,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "toilet",
+    "center": [
+     1867,
+     1000
+    ],
+    "size": [
+     34,
+     30
+    ]
+   },
+   "description": "Toilet block.",
+   "facts": []
+  },
+  {
+   "id": "entrance_nw",
+   "name": "Acces Rapid North-West",
+   "legend": null,
+   "category": "entrance",
+   "polygon": [
+    [
+     1015,
+     270
+    ],
+    [
+     1080,
+     270
+    ],
+    [
+     1080,
+     330
+    ],
+    [
+     1015,
+     330
+    ]
+   ],
+   "connectors": [
+    "e_nw"
+   ],
+   "planningDensity": 1.5,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "gate",
+    "center": [
+     1045,
+     300
+    ],
+    "yaw": 90
+   },
+   "description": "Fast-access entrance by the railway crossing, serving parking, bus station and camping.",
+   "facts": [
+    {
+     "label": "Entrance",
+     "value": "Marked 'Acces Rapid' on the official map",
+     "status": "VERIFIED",
+     "source": "official map"
+    }
+   ]
+  },
+  {
+   "id": "entrance_se",
+   "name": "Acces Rapid South-East",
+   "legend": null,
+   "category": "entrance",
+   "polygon": [
+    [
+     2200,
+     1145
+    ],
+    [
+     2275,
+     1145
+    ],
+    [
+     2275,
+     1210
+    ],
+    [
+     2200,
+     1210
+    ]
+   ],
+   "connectors": [
+    "e_se"
+   ],
+   "planningDensity": 1.5,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "gate",
+    "center": [
+     2235,
+     1178
+    ],
+    "yaw": 0
+   },
+   "description": "Fast-access entrance at Str. Emil Costinescu / Str. Henri Coandă.",
+   "facts": [
+    {
+     "label": "Entrance",
+     "value": "Marked 'Acces Rapid' on the official map",
+     "status": "VERIFIED",
+     "source": "official map"
+    }
+   ]
+  },
+  {
+   "id": "entrance_s",
+   "name": "South Entrance (Ticketing)",
+   "legend": null,
+   "category": "entrance",
+   "polygon": [
+    [
+     2120,
+     1220
+    ],
+    [
+     2200,
+     1220
+    ],
+    [
+     2200,
+     1265
+    ],
+    [
+     2120,
+     1265
+    ]
+   ],
+   "connectors": [
+    "e_s"
+   ],
+   "planningDensity": 1.5,
+   "areaConfidence": "rough",
+   "simulated": true,
+   "model": {
+    "type": "gate",
+    "center": [
+     2160,
+     1242
+    ],
+    "yaw": 0
+   },
+   "description": "Southern access next to ticket booths and lockers on Str. Henri Coandă. Exact gate geometry UNAVAILABLE.",
+   "facts": []
+  },
+  {
+   "id": "camping",
+   "name": "Camping",
+   "legend": null,
+   "category": "camping",
+   "polygon": [
+    [
+     1090,
+     15
+    ],
+    [
+     1680,
+     15
+    ],
+    [
+     1680,
+     220
+    ],
+    [
+     1090,
+     220
+    ]
+   ],
+   "connectors": [],
+   "planningDensity": 0.3,
+   "areaConfidence": "traced",
+   "simulated": false,
+   "model": {
+    "type": "camping"
+   },
+   "description": "Camping area north of the resort. Not part of the Promenade crowd simulation.",
+   "facts": []
+  },
+  {
+   "id": "parking_main",
+   "name": "Parcare (Main Parking)",
+   "legend": null,
+   "category": "parking",
+   "polygon": [
+    [
+     100,
+     0
+    ],
+    [
+     860,
+     0
+    ],
+    [
+     860,
+     155
+    ],
+    [
+     100,
+     155
+    ]
+   ],
+   "connectors": [],
+   "planningDensity": 0,
+   "areaConfidence": "traced",
+   "simulated": false,
+   "model": {
+    "type": "parking"
+   },
+   "description": "Main car park west of the railway.",
+   "facts": []
+  },
+  {
+   "id": "parking_west",
+   "name": "Parcare (West Parking)",
+   "legend": null,
+   "category": "parking",
+   "polygon": [
+    [
+     100,
+     195
+    ],
+    [
+     330,
+     195
+    ],
+    [
+     330,
+     330
+    ],
+    [
+     100,
+     330
+    ]
+   ],
+   "connectors": [],
+   "planningDensity": 0,
+   "areaConfidence": "traced",
+   "simulated": false,
+   "model": {
+    "type": "parking"
+   },
+   "description": "Secondary car park.",
+   "facts": []
+  },
+  {
+   "id": "bus_station",
+   "name": "Stație Autobuz (Bus Station)",
+   "legend": null,
+   "category": "transport",
+   "polygon": [
+    [
+     690,
+     170
+    ],
+    [
+     900,
+     170
+    ],
+    [
+     905,
+     330
+    ],
+    [
+     700,
+     330
+    ]
+   ],
+   "connectors": [],
+   "planningDensity": 0,
+   "areaConfidence": "rough",
+   "simulated": false,
+   "model": {
+    "type": "busStation"
+   },
+   "description": "Coach and bus station next to the parking.",
+   "facts": []
+  },
+  {
+   "id": "heliport",
+   "name": "Heliport",
+   "legend": null,
+   "category": "transport",
+   "polygon": [
+    [
+     430,
+     200
+    ],
+    [
+     630,
+     200
+    ],
+    [
+     630,
+     320
+    ],
+    [
+     430,
+     320
+    ]
+   ],
+   "connectors": [],
+   "planningDensity": 0,
+   "areaConfidence": "rough",
+   "simulated": false,
+   "model": {
+    "type": "heliport",
+    "center": [
+     512,
+     240
+    ]
+   },
+   "description": "Helipad shown on the official map.",
+   "facts": []
+  },
+  {
+   "id": "gara",
+   "name": "Gara Costinești",
+   "legend": null,
+   "category": "transport",
+   "polygon": [
+    [
+     700,
+     1260
+    ],
+    [
+     930,
+     1260
+    ],
+    [
+     930,
+     1340
+    ],
+    [
+     700,
+     1340
+    ]
+   ],
+   "connectors": [],
+   "planningDensity": 0,
+   "areaConfidence": "rough",
+   "simulated": false,
+   "model": {
+    "type": "station",
+    "center": [
+     820,
+     1295
+    ]
+   },
+   "description": "Costinești railway station (CF Costinești–Constanța line).",
+   "facts": []
+  }
+ ]
+}

@@ -165,13 +165,33 @@ class SoundchartsProvider:
         term = name.strip()
         if not term:
             return []
-        data = self._get(f"/api/v2/artist/search/{_segment(term)}", budget, params={"offset": 0, "limit": 16})
-        candidates = []
-        for item in data.get("items", []) or []:
+        data = self._get(f"/api/v2/artist/search/{_segment(term)}", budget, params={"offset": 0, "limit": 20})
+        stage_rank = {
+            "superstar": 0,
+            "mainstream": 1,
+            "mid_level": 2,
+            "developing": 3,
+            "emerging": 4,
+            "long_tail": 5,
+            "undiscovered": 6,
+        }
+        term_lower = term.lower()
+        scored = []
+        for idx, item in enumerate(data.get("items", []) or []):
             candidate = self._candidate(item)
-            if candidate is not None:
-                candidates.append(candidate)
-        return candidates
+            if candidate is None:
+                continue
+            stage = str(item.get("careerStage") or "").strip().lower()
+            s_rank = stage_rank.get(stage, 4)
+            app_url = str(item.get("appUrl") or "").lower()
+            # Clean slug (e.g. /artist/antonia/overview) beats numeric clone slugs (/artist/antonia-42/overview)
+            slug = app_url.split("/artist/")[-1].split("/")[0] if "/artist/" in app_url else ""
+            tail = slug.rsplit("-", 1)[-1] if "-" in slug else ""
+            slug_num = int(tail) if tail.isdigit() else 0
+            exact_name = 0 if candidate.name.strip().lower() == term_lower else 1
+            scored.append(((s_rank, exact_name, slug_num, idx), candidate))
+        scored.sort(key=lambda pair: pair[0])
+        return [candidate for _, candidate in scored]
 
     @staticmethod
     def _candidate(item):

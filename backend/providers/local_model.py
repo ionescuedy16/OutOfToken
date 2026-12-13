@@ -23,14 +23,27 @@ DEFAULT_BASE_URL = "http://127.0.0.1:1234/v1"
 DEFAULT_MODEL = "qwen3.5-4b"
 
 
+def _allow_private_hosts():
+    """When set, accept private LAN hosts so the model can run on another PC on the same network."""
+    return os.getenv("CROWDOS_LMSTUDIO_ALLOW_LAN", "0").strip() not in {"", "0", "false", "False"}
+
+
 def loopback_url(url):
     parts = urlsplit(url)
     host = parts.hostname or ""
+    allow_lan = _allow_private_hosts()
     try:
-        local = host == "localhost" or ipaddress.ip_address(host).is_loopback
+        ip = ipaddress.ip_address(host)
     except ValueError:
-        local = False
-    if parts.scheme not in {"http", "https"} or not local or parts.username or parts.password:
+        ip = None
+    local = host == "localhost" or (ip is not None and ip.is_loopback)
+    lan = ip is not None and ip.is_private and not ip.is_loopback
+    allowed = local or (allow_lan and lan)
+    if parts.scheme not in {"http", "https"} or not allowed or parts.username or parts.password:
+        if lan and not allow_lan:
+            raise ValueError(
+                "The local model URL points at a LAN host. Set CROWDOS_LMSTUDIO_ALLOW_LAN=1 to allow it."
+            )
         raise ValueError("The local model URL must use a loopback host such as 127.0.0.1")
     return url.rstrip("/")
 
@@ -68,15 +81,21 @@ class LocalModelClient:
             raise ProviderError("LM Studio is not reachable. Start its local server.") from None
         except ValueError:
             raise ProviderError("LM Studio returned an invalid model list") from None
-        models = {item.get("id") for item in (data.get("data") or []) if isinstance(item, dict)} \
-            if isinstance(data, dict) else set()
+        models = [item.get("id") for item in (data.get("data") or []) if isinstance(item, dict) and isinstance(item.get("id"), str) and item.get("id").strip()] \
+            if isinstance(data, dict) else []
         if self.model not in models:
-            # LM Studio lists a model as "qwen3.5-4b" or "qwen/qwen3.5-4b" depending on its source.
-            short = self.model.rsplit("/", 1)[-1]
-            matches = [name for name in models if isinstance(name, str) and name.rsplit("/", 1)[-1] == short]
-            if len(matches) != 1:
-                raise ProviderError(f"LM Studio does not list the configured model {self.model}")
-            self.model = matches[0]
+            short = self.model.rsplit("/", 1)[-1].lower()
+            exact = [name for name in models if name.rsplit("/", 1)[-1].lower() == short]
+            if len(exact) == 1:
+                self.model = exact[0]
+            else:
+                qwen_or_gemma = [name for name in models if any(k in name.lower() for k in ("qwen", "gemma"))]
+                if qwen_or_gemma:
+                    self.model = qwen_or_gemma[0]
+                elif models:
+                    self.model = models[0]
+                else:
+                    raise ProviderError(f"LM Studio does not list any loaded models (expected {self.model})")
         self._ready_until = time.monotonic() + 30
 
     def _post(self, body):

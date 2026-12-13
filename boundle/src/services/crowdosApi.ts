@@ -304,9 +304,45 @@ export const addFestivalStage = (name: string, capacity: number, map_x: number, 
     body: JSON.stringify({ name, capacity, map_x, map_y }),
   });
 
+export const updateFestivalStage = (
+  stageId: string,
+  name: string,
+  capacity: number,
+  map_x: number,
+  map_y: number
+) =>
+  apiJson<FestivalConfig>(`/api/festival/stages/${encodeURIComponent(stageId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, capacity: Math.max(0, Math.round(capacity)), map_x, map_y }),
+  });
+
 export const deleteFestivalStage = (stageId: string) =>
   apiJson<FestivalConfig>(`/api/festival/stages/${encodeURIComponent(stageId)}`, {
     method: 'DELETE',
+  });
+
+export interface RankedArtistMetric {
+  id: string;
+  name: string;
+  spotify_monthly_listeners: number | null;
+  spotify_popularity: number | null;
+  ro_reach: number | null;
+  genres: string[];
+  importance_score: number;
+  tier: 'Headliner' | 'Co-Headliner' | 'Mid-Tier' | 'Opener';
+  source: string;
+  cached: boolean;
+}
+
+export const rankLineupArtists = (
+  artists: Array<{ id: string; name: string }>,
+  country: string
+) =>
+  apiJson<{ country: string; artists: RankedArtistMetric[] }>('/api/optimization/rank-lineup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artists, country }),
   });
 
 export const runParetoOptimization = (payload: unknown) =>

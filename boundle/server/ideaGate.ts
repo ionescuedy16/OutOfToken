@@ -135,14 +135,22 @@ export function runHybridPipeline(
   python: string,
   lmStudioModel: string,
   signal: AbortSignal,
+  options: { lmStudioUrl?: string; lmStudioApiKey?: string } = {},
 ): Promise<HybridPipelineResult> {
   return new Promise((accept, reject) => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PYTHONIOENCODING: 'utf-8',
+      LM_STUDIO_MODEL: lmStudioModel,
+    };
+    if (options.lmStudioUrl) env.LM_STUDIO_URL = options.lmStudioUrl;
+    if (options.lmStudioApiKey) env.LM_STUDIO_API_KEY = options.lmStudioApiKey;
     const run = execFile(python, [resolve('canvasgate-bundleforge/run_hybrid.py')], {
       windowsHide: true,
       encoding: 'utf8',
       timeout: 75_000,
       maxBuffer: 512 * 1024,
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8', LM_STUDIO_MODEL: lmStudioModel },
+      env,
       signal,
     }, (error, stdout, stderr) => {
       if (error) {

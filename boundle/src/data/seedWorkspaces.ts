@@ -360,7 +360,7 @@ CREATE INDEX idx_journal_user_created ON journal_entries(user_id, created_at DES
         ['Producție & Scenă', 'Marketing', 'Financiar & Ticketing', 'Product & Tech', 'VIP & Merch', 'Other'],
         'ws-beach-please'
       ),
-      premiumFeatures: ['artist-research', 'lineup-optimizer'],
+      premiumFeatures: ['artist-research', 'lineup-optimizer', 'digital-twin'],
       techStack: [
         'Next.js Web App',
         'Ticketing & RFID Wristband API',

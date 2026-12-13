@@ -115,7 +115,7 @@ export function Lighting({ shadows, shadowMap }: { shadows: boolean; shadowMap: 
   const amb = useRef<THREE.AmbientLight>(null);
   const scene = useThree((s) => s.scene);
   const bg = useMemo(() => new THREE.Color('#d8e9f5'), []);
-  const fog = useMemo(() => new THREE.Fog('#d8e9f5', 620, 1850), []);
+  const fog = useMemo(() => new THREE.Fog('#d8e9f5', 1150, 2600), []);
 
   const skyMat = useMemo(
     () =>

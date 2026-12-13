@@ -24,11 +24,11 @@ function makeGroundTexture(kind: GroundTexKind, repeatX: number, repeatY: number
   // Tileable multi-frequency organic noise (smooth, realistic, zero pixelation)
   const base =
     kind === 'grass'
-      ? [92, 132, 66]
+      ? [64, 114, 48]
       : kind === 'sand'
-        ? [232, 214, 174]
-        : [228, 220, 206];
-  const varAmp = kind === 'grass' ? 22 : kind === 'sand' ? 14 : 10;
+        ? [226, 206, 162]
+        : [218, 210, 194];
+  const varAmp = kind === 'grass' ? 18 : kind === 'sand' ? 14 : 10;
 
   let seed = kind === 'grass' ? 101 : kind === 'sand' ? 202 : 303;
   const rnd = () => {
@@ -95,9 +95,10 @@ export function groundMat(kind: GroundTexKind, repeatX: number, repeatY: number,
       color: tint,
       map: tex,
       bumpMap: tex,
-      bumpScale: kind === 'plaza' ? 0.08 : 0.14,
-      roughness: rough,
-      metalness: 0.02,
+      bumpScale: kind === 'plaza' ? 0.06 : 0.1,
+      roughness: kind === 'grass' ? 1.0 : rough,
+      metalness: 0.0,
+      envMapIntensity: kind === 'grass' ? 0.12 : 0.25,
     });
     matCache.set(key, m);
   }

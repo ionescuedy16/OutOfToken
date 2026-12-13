@@ -368,16 +368,16 @@ export function EnvironmentScene({ detail, treeFactor }: { detail: number; treeF
     <group>
       <mesh rotation-x={-Math.PI / 2} position={[-630, -0.05, 0]} receiveShadow>
         <planeGeometry args={[1740, 2400]} />
-        <primitive object={groundMat('grass', 38, 52, '#99b879', 0.96)} attach="material" />
+        <primitive object={groundMat('grass', 38, 52, '#6fa352', 1.0)} attach="material" />
       </mesh>
       <Sea />
-      <Flat poly={gnd.beach} color="#f6e7c4" y={0.02} kind="sand" repeat={0.045} rough={0.93} />
+      <Flat poly={gnd.beach} color="#f0deb4" y={0.02} kind="sand" repeat={0.045} rough={0.95} />
       {gnd.grassPatches.map((p, i) => (
-        <Flat key={i} poly={p} color={i < 4 ? '#b7d49a' : '#a8c78b'} y={0.03} kind="grass" repeat={0.05} rough={0.95} />
+        <Flat key={i} poly={p} color={i < 4 ? '#7eb55e' : '#70a652'} y={0.03} kind="grass" repeat={0.05} rough={1.0} />
       ))}
-      <Flat poly={gnd.venueSand} color="#f3ecde" y={0.035} kind="plaza" repeat={0.03} rough={0.88} />
+      <Flat poly={gnd.venueSand} color="#ebe2d2" y={0.035} kind="plaza" repeat={0.03} rough={0.9} />
       {gnd.grassPatches.slice(0, 4).map((p, i) => (
-        <Flat key={`g${i}`} poly={p} color="#bdd99f" y={0.045} kind="grass" repeat={0.055} rough={0.95} />
+        <Flat key={`g${i}`} poly={p} color="#84bc64" y={0.045} kind="grass" repeat={0.055} rough={1.0} />
       ))}
       <Roads />
       <Railway detail={detail} />

@@ -55,13 +55,30 @@ const DEMO_ACCOUNTS = [
   },
 ] as const;
 
+const REMEMBER_EMAIL_KEY = 'boundle_remembered_email';
+const REMEMBER_PREF_KEY = 'boundle_remember_me';
+
 export function AuthScreen({ initialInviteCode = '', onAuthenticated }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'invite'>(
     initialInviteCode ? 'invite' : 'login'
   );
 
   // Login state
-  const [loginEmail, setLoginEmail] = useState('');
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(REMEMBER_PREF_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [loginEmail, setLoginEmail] = useState<string>(() => {
+    try {
+      return localStorage.getItem(REMEMBER_EMAIL_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [loginPassword, setLoginPassword] = useState('');
 
   // Invite signup state
@@ -111,7 +128,17 @@ export function AuthScreen({ initialInviteCode = '', onAuthenticated }: AuthScre
     setError('');
     setSubmitting(true);
     try {
-      const account = await loginAccount(loginEmail, loginPassword);
+      const account = await loginAccount(loginEmail, loginPassword, rememberMe);
+      try {
+        localStorage.setItem(REMEMBER_PREF_KEY, String(rememberMe));
+        if (rememberMe) {
+          localStorage.setItem(REMEMBER_EMAIL_KEY, loginEmail.trim());
+        } else {
+          localStorage.removeItem(REMEMBER_EMAIL_KEY);
+        }
+      } catch {
+        // Ignore storage errors
+      }
       onAuthenticated(account);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.');
@@ -241,6 +268,16 @@ export function AuthScreen({ initialInviteCode = '', onAuthenticated }: AuthScre
                   />
                 </div>
               </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[#52524E] select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#DFDED7] accent-[#141414]"
+                />
+                <span>Remember me (păstrează sesiunea 30 de zile)</span>
+              </label>
 
               <button
                 type="submit"

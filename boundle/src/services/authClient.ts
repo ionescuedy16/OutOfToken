@@ -15,12 +15,16 @@ export async function fetchCurrentUser(): Promise<Account | null> {
   return data.user ?? null;
 }
 
-export async function loginAccount(email: string, password: string): Promise<Account> {
+export async function loginAccount(
+  email: string,
+  password: string,
+  rememberMe = true
+): Promise<Account> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, rememberMe }),
   });
   const data = await parseJson<{ user: Account }>(res);
   return data.user;

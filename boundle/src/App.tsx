@@ -37,7 +37,8 @@ import { LineupOptimizerTab } from './components/LineupOptimizerTab';
 import { BlueprintTab } from './components/BlueprintTab';
 import { MonitorTab } from './components/MonitorTab';
 import { StatisticsTab } from './components/StatisticsTab';
-import { EditStackDrawer, ManageUsersModal, NewWorkspaceModal } from './components/Modals';
+import { AccountsTab } from './components/AccountsTab';
+import { EditStackDrawer, NewWorkspaceModal } from './components/Modals';
 import {
   beginIdeaRun,
   clearIdeaRuns,
@@ -306,7 +307,6 @@ export function App() {
 
   const [isEditStackOpen, setIsEditStackOpen] = useState(false);
   const [isNewWorkspaceOpen, setIsNewWorkspaceOpen] = useState(false);
-  const [isManageUsersOpen, setIsManageUsersOpen] = useState(false);
 
   const monitorRuns = useIdeaRuns();
   const activeWorkspace =
@@ -847,7 +847,6 @@ export function App() {
   const handleLogout = async () => {
     await logoutAccount();
     setCurrentUser(null);
-    setIsManageUsersOpen(false);
     setIsEditStackOpen(false);
     setIsNewWorkspaceOpen(false);
     setAdminTab('studio');
@@ -943,6 +942,7 @@ export function App() {
 
   const effectiveTab: AdminTab =
     (adminTab === 'statistics' && currentUser.role === 'member') ||
+    (adminTab === 'accounts' && currentUser.role !== 'admin') ||
     (adminTab === 'artist-research' && !hasBeachPleasePremium('artist-research')) ||
     (adminTab === 'lineup-optimizer' && !hasBeachPleasePremium('lineup-optimizer'))
       ? 'studio'
@@ -967,8 +967,6 @@ export function App() {
         onChangeLocalModel={(m) => {
           void handleChangeLocalModel(m);
         }}
-        onOpenManageUsers={() => setIsManageUsersOpen(true)}
-        onLogout={handleLogout}
         onNavigate={handleNavigate}
         onOpenNewWorkspace={() => setIsNewWorkspaceOpen(true)}
         onOpenEditStack={() => setIsEditStackOpen(true)}
@@ -980,11 +978,8 @@ export function App() {
           workspace={activeWorkspace}
           activeUser={currentUser}
           searchQuery={searchQuery}
-          sortOrder={sortOrder}
           onSearchChange={setSearchQuery}
-          onCycleSort={handleCycleSort}
-          onOpenEditStack={() => setIsEditStackOpen(true)}
-          onOpenManageUsers={() => setIsManageUsersOpen(true)}
+          onLogout={handleLogout}
           onToggleComposer={handleOpenComposer}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
@@ -1004,6 +999,7 @@ export function App() {
               lastBannerMessage={lastBannerMessage}
               onCloseComposer={() => setComposerOpen(false)}
               onOpenComposer={() => setComposerOpen(true)}
+              onCycleSort={handleCycleSort}
               onSubmitIdea={(text, dept) => handleSubmitIdea(text, currentUser.name, dept)}
               onVote={handleVote}
               onToggleBundlePublic={handleToggleBundlePublic}
@@ -1042,6 +1038,13 @@ export function App() {
               adminRole={adminRole}
               monitorRunCount={monitorRuns.length}
               onNavigate={handleNavigate}
+            />
+          ) : effectiveTab === 'accounts' ? (
+            <AccountsTab
+              workspaceName={activeWorkspace.name}
+              departments={activeDepartments}
+              activeUser={currentUser}
+              onActiveAccountUpdated={(updated) => setCurrentUser(updated)}
             />
           ) : effectiveTab === 'artist-research' ? (
             <ArtistResearchTab
@@ -1096,15 +1099,6 @@ export function App() {
         isOpen={isNewWorkspaceOpen}
         onClose={() => setIsNewWorkspaceOpen(false)}
         onCreate={handleCreateWorkspace}
-      />
-
-      <ManageUsersModal
-        isOpen={isManageUsersOpen}
-        workspaceName={activeWorkspace.name}
-        departments={activeDepartments}
-        activeUser={currentUser}
-        onClose={() => setIsManageUsersOpen(false)}
-        onActiveAccountUpdated={(updated) => setCurrentUser(updated)}
       />
     </div>
   );

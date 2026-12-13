@@ -14,7 +14,6 @@ import {
   Search,
   Calendar,
   BarChart3,
-  LogOut,
   Users,
 } from 'lucide-react';
 import type { Account, AIMode, PremiumFeatureKey, Workspace } from '../types';
@@ -24,6 +23,7 @@ export type AdminTab =
   | 'studio'
   | 'graph'
   | 'statistics'
+  | 'accounts'
   | 'blueprint'
   | 'monitor'
   | 'artist-research'
@@ -44,8 +44,6 @@ interface SidebarProps {
   onCloseMobile: () => void;
   onSelectWorkspace: (id: string) => void;
   onChangeLocalModel: (model: string) => void;
-  onOpenManageUsers: () => void;
-  onLogout: () => void;
   onNavigate: (tab: AdminTab) => void;
   onOpenNewWorkspace: () => void;
   onOpenEditStack: () => void;
@@ -74,8 +72,6 @@ export function Sidebar({
   onCloseMobile,
   onSelectWorkspace,
   onChangeLocalModel,
-  onOpenManageUsers,
-  onLogout,
   onNavigate,
   onOpenNewWorkspace,
   onOpenEditStack,
@@ -182,6 +178,20 @@ export function Sidebar({
         onCloseMobile();
       },
     },
+    ...(isAdmin
+      ? [
+          {
+            key: 'accounts' as AdminTab,
+            label: 'Conturi',
+            icon: Users,
+            active: adminTab === 'accounts',
+            onClick: () => {
+              onNavigate('accounts');
+              onCloseMobile();
+            },
+          },
+        ]
+      : []),
   ];
 
   const shortModel = formatShortModelName(activeLocalModel || 'google/gemma-4-e4b');
@@ -190,30 +200,6 @@ export function Sidebar({
     : shortModel.toLowerCase().includes('gemma')
       ? 'G4'
       : 'LM';
-
-  const engines = [
-    {
-      initials: modelInitials,
-      name: shortModel,
-      role: aiMode === 'live' ? `${aiProviderLabel} · Live` : 'Fallback Simulator',
-      live: aiMode === 'live',
-      tone: 'bg-[#141414] text-white',
-    },
-    {
-      initials: 'CG',
-      name: 'CanvasGate',
-      role: 'Deterministic · 50/50',
-      live: true,
-      tone: 'bg-[#ECEBE4] text-[#141414]',
-    },
-    {
-      initials: 'CX',
-      name: 'Codex Fit',
-      role: 'Repo Analyzer',
-      live: true,
-      tone: 'bg-[#F3F2EC] text-[#4A4A46]',
-    },
-  ];
 
   const content = (
     <aside className="flex h-full w-[248px] flex-col border-r border-[#EAEAE4] bg-white px-4 py-5 select-none">
@@ -340,112 +326,75 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Pipeline Engines (mirrors Members section) */}
-      <div className="mt-7 flex-1">
-        <div className="flex items-center justify-between px-3 pb-2.5">
-          <span className="text-[11.5px] font-medium text-[#8A8983]">Pipeline Engines</span>
+      {/* Unified Pipeline, Model & Stack Card */}
+      <div className="mt-6 flex-1 px-1">
+        <div className="mb-2 px-2 text-[11px] font-medium text-[#8A8983]">
+          Pipeline &amp; Stack
         </div>
-        <div className="space-y-2.5 px-2">
-          {engines.map((engine) => (
-            <div key={engine.name} className="flex items-center gap-2.5 px-1">
-              <div
-                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tracking-tight ${engine.tone}`}
-              >
-                {engine.initials}
-                <span
-                  aria-hidden="true"
-                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${
-                    engine.live ? 'bg-emerald-600' : 'bg-amber-500'
-                  }`}
-                />
+        <div className="space-y-2.5 rounded-2xl border border-[#EAEAE4] bg-[#FAFAF7] p-2.5">
+          {/* Active LLM + Inline Model Selector */}
+          <div className="flex items-center gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#141414] text-[10.5px] font-semibold text-white">
+              {modelInitials}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12px] font-semibold leading-tight text-[#141414]">
+                {shortModel}
               </div>
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium leading-tight text-[#141414]">
-                  {engine.name}
-                </div>
-                <div className="truncate text-[11px] text-[#8A8983]">{engine.role}</div>
+              <div className="truncate text-[10.5px] text-[#7A7973]">
+                {aiMode === 'live' ? `${aiProviderLabel} · Live` : 'Fallback Simulator'}
               </div>
             </div>
-          ))}
-        </div>
-        <div className="mt-3 px-2">
-          <label className="block text-[10.5px] font-medium uppercase tracking-wider text-[#8A8983]">
-            Model Local (LM Studio)
-            <select
-              aria-label="Model Local"
-              value={activeLocalModel}
-              onChange={(e) => onChangeLocalModel(e.target.value)}
-              className="mt-1 block w-full rounded-xl border border-[#DFDED7] bg-[#F6F5EF] px-2 py-1.5 font-mono text-[11px] font-medium normal-case tracking-normal text-[#141414] focus:border-[#141414] focus:outline-none"
-            >
-              {availableLocalModels.map((m) => (
-                <option key={m} value={m}>
-                  {loadedLocalModels.includes(m) ? `● ${m}` : m}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </div>
-
-      {/* Bottom Authenticated Account Card + Invites + Stack & Sign out */}
-      <div className="mt-5 space-y-2.5 border-t border-[#EAEAE4] pt-3.5 px-1">
-        <div className="rounded-xl border border-[#E7E6E0] bg-[#F6F5EF] p-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
-                  isAdmin
-                    ? 'bg-[#141414] text-white'
-                    : isDeptAdmin
-                      ? 'bg-[#E5E2D7] text-[#141414]'
-                      : 'bg-white text-[#52524E]'
-                }`}
-              >
-                {activeUser.initials}
-              </span>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1">
-                  <span className="truncate text-[12.5px] font-semibold text-[#141414]">
-                    {activeUser.name}
-                  </span>
-                </div>
-                <div className="truncate text-[10.5px] text-[#7A7973]">
-                  {isAdmin
-                    ? 'Admin · Toate dep.'
-                    : isDeptAdmin
-                      ? `Dept Admin · ${activeUser.department}`
-                      : 'Membru'}
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onLogout}
-              title="Sign out"
-              aria-label="Sign out"
-              className="rounded-lg p-1.5 text-[#62625E] transition hover:bg-white hover:text-[#141414]"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
           </div>
 
-          {isAdmin && (
+          <select
+            aria-label="Model Local (LM Studio)"
+            value={activeLocalModel}
+            onChange={(e) => onChangeLocalModel(e.target.value)}
+            className="block w-full rounded-xl border border-[#DFDED7] bg-white px-2 py-1.5 font-mono text-[10.5px] font-medium text-[#141414] focus:border-[#141414] focus:outline-none"
+          >
+            {availableLocalModels.map((m) => (
+              <option key={m} value={m}>
+                {loadedLocalModels.includes(m) ? `● ${m}` : m}
+              </option>
+            ))}
+          </select>
+
+          {/* Compact CanvasGate & Codex Fit chips */}
+          <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-[#52524E]">
+            <span className="flex-1 truncate rounded-lg border border-[#E7E6E0] bg-white px-2 py-1 text-center">
+              CanvasGate · 50/50
+            </span>
+            <span className="flex-1 truncate rounded-lg border border-[#E7E6E0] bg-white px-2 py-1 text-center">
+              Codex Fit
+            </span>
+          </div>
+
+          {/* Integrated Stack button */}
+          {(isAdmin || isDeptAdmin) && (
             <button
               type="button"
               onClick={() => {
-                onOpenManageUsers();
+                onOpenEditStack();
                 onCloseMobile();
               }}
-              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#DFDED7] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-[#141414] transition hover:border-[#141414]"
+              className="flex w-full items-center justify-between rounded-xl border border-[#DFDED7] bg-white px-2.5 py-1.5 text-left text-[11.5px] font-medium text-[#141414] transition hover:border-[#141414]"
             >
-              <Users className="h-3.5 w-3.5" />
-              <span>Accounts &amp; Invites</span>
+              <span className="flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#52524E]" />
+                <span>Stack &amp; Gate</span>
+              </span>
+              <span className="rounded-md bg-[#F4F3EE] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[#52524E]">
+                {activeWorkspace.techStack.length}
+              </span>
             </button>
           )}
         </div>
+      </div>
 
-        {(isAdmin || isDeptAdmin) && (
+      {/* Bottom Admin Settings & Reset */}
+      {(isAdmin || isDeptAdmin) && (
+        <div className="mt-5 border-t border-[#EAEAE4] pt-3.5 px-1">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -480,8 +429,8 @@ export function Sidebar({
               </button>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </aside>
   );
 

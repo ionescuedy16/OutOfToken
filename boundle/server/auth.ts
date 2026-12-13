@@ -5,7 +5,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Account, Invitation, UserRole } from '../src/types';
 
 export const SESSION_COOKIE_NAME = 'bf_session';
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const REMEMBER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface StoredAccount extends Account {
@@ -209,7 +210,7 @@ export class AuthStore {
     if (changed) this.persist();
   }
 
-  private createSession(accountId: string): string {
+  private createSession(accountId: string, rememberMe = true): string {
     this.pruneExpiredSessions();
     const token = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
@@ -217,7 +218,7 @@ export class AuthStore {
       token,
       accountId,
       createdAt: now,
-      expiresAt: now + SESSION_TTL_MS,
+      expiresAt: now + (rememberMe ? REMEMBER_SESSION_TTL_MS : SESSION_TTL_MS),
     };
     this.persist();
     return token;
@@ -237,7 +238,7 @@ export class AuthStore {
     return toPublicAccount(acc);
   }
 
-  login(email: string, password: string): { account: Account; token: string } {
+  login(email: string, password: string, rememberMe = true): { account: Account; token: string } {
     const normalized = normalizeEmail(email);
     if (!normalized || !password) {
       throw makeAuthError(400, 'Email and password are required.');
@@ -246,7 +247,7 @@ export class AuthStore {
     if (!found || !verifyPassword(password, found.passwordSalt, found.passwordHash)) {
       throw makeAuthError(401, 'Invalid email or password.');
     }
-    const token = this.createSession(found.id);
+    const token = this.createSession(found.id, rememberMe);
     return { account: toPublicAccount(found), token };
   }
 
@@ -514,12 +515,14 @@ export function parseSessionCookie(req: IncomingMessage): string | null {
   return null;
 }
 
-export function setSessionCookie(res: ServerResponse, token: string): void {
-  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`
-  );
+export function setSessionCookie(res: ServerResponse, token: string, rememberMe = true): void {
+  const base = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax`;
+  if (rememberMe) {
+    const maxAge = Math.floor(REMEMBER_SESSION_TTL_MS / 1000);
+    res.setHeader('Set-Cookie', `${base}; Max-Age=${maxAge}`);
+  } else {
+    res.setHeader('Set-Cookie', base);
+  }
 }
 
 export function clearSessionCookie(res: ServerResponse): void {

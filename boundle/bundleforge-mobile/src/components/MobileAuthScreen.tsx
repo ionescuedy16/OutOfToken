@@ -62,7 +62,21 @@ export function MobileAuthScreen({
   const [mode, setMode] = useState<'login' | 'invite'>(
     initialInviteCode ? 'invite' : 'login'
   );
-  const [loginEmail, setLoginEmail] = useState('');
+  const [rememberMe, setRememberMe] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('boundle_go_remember_me');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [loginEmail, setLoginEmail] = useState<string>(() => {
+    try {
+      return localStorage.getItem('boundle_go_remembered_email') ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [loginPassword, setLoginPassword] = useState('');
 
   const [inviteCode, setInviteCode] = useState(initialInviteCode);
@@ -111,7 +125,17 @@ export function MobileAuthScreen({
     setError('');
     setSubmitting(true);
     try {
-      const account = await loginMobileAccount(loginEmail, loginPassword);
+      const account = await loginMobileAccount(loginEmail, loginPassword, rememberMe);
+      try {
+        localStorage.setItem('boundle_go_remember_me', String(rememberMe));
+        if (rememberMe) {
+          localStorage.setItem('boundle_go_remembered_email', loginEmail.trim());
+        } else {
+          localStorage.removeItem('boundle_go_remembered_email');
+        }
+      } catch {
+        // Ignore
+      }
       onAuthenticated(account);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Autentificarea a eșuat.');
@@ -124,7 +148,7 @@ export function MobileAuthScreen({
     setError('');
     setSubmitting(true);
     try {
-      const account = await loginMobileAccount(email, password);
+      const account = await loginMobileAccount(email, password, rememberMe);
       onAuthenticated(account);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Autentificarea a eșuat.');
@@ -237,6 +261,16 @@ export function MobileAuthScreen({
                     className="w-full rounded-xl border border-[#DFDED7] bg-[#FAFAF7] py-2 pl-9 pr-3 text-sm text-[#141414] placeholder-[#8A8983] focus:border-[#141414] focus:bg-white focus:outline-none"
                   />
                 </div>
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[#52524E] select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="h-4 w-4 rounded border-[#DFDED7] accent-[#141414]"
+                />
+                <span>Remember me (30 zile)</span>
               </label>
 
               <button

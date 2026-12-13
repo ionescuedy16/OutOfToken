@@ -43,6 +43,7 @@ interface IdeaStudioTabProps {
   lastBannerMessage: string | null;
   onCloseComposer: () => void;
   onOpenComposer: () => void;
+  onCycleSort: () => void;
   onSubmitIdea: (text: string, department: string) => void;
   onVote: (bundleId: string, direction: 1 | -1) => void;
   onToggleBundlePublic: (bundleId: string) => void;
@@ -98,6 +99,7 @@ export function IdeaStudioTab({
   lastBannerMessage,
   onCloseComposer,
   onOpenComposer,
+  onCycleSort,
   onSubmitIdea,
   onVote,
   onToggleBundlePublic,
@@ -684,6 +686,17 @@ export function IdeaStudioTab({
           )}
 
           {/* Easy-to-Find Quick Action Buttons */}
+          <button
+            type="button"
+            onClick={onCycleSort}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFDED7] bg-white px-3 py-2 text-xs font-semibold text-[#141414] transition hover:border-[#141414]"
+          >
+            <ArrowUpDown className="h-3.5 w-3.5" />
+            <span>
+              Sort: {sortOrder === 'recent' ? 'Recent' : sortOrder === 'feasibility' ? 'Feasibility' : 'Upvotes'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenComposer}

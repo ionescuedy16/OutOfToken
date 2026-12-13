@@ -232,11 +232,13 @@ function bundleForgeApiPlugin(env: Record<string, string>): Plugin {
           if (pathname === '/api/auth/login' && req.method === 'POST') {
             try {
               const body = await readJsonBody(req, 8_000);
+              const rememberMe = body.rememberMe !== false;
               const { account, token } = defaultAuthStore.login(
                 String(body.email ?? ''),
-                String(body.password ?? '')
+                String(body.password ?? ''),
+                rememberMe
               );
-              setSessionCookie(res, token);
+              setSessionCookie(res, token, rememberMe);
               return sendJson(res, 200, { user: account });
             } catch (error) {
               return handleAuthError(error);

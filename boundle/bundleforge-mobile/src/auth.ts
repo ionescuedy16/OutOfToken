@@ -21,13 +21,14 @@ export async function fetchCurrentMobileUser(): Promise<MobileAccount | null> {
 
 export async function loginMobileAccount(
   email: string,
-  password: string
+  password: string,
+  rememberMe = true
 ): Promise<MobileAccount> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, rememberMe }),
   });
   const data = await parseJson<{ user: MobileAccount }>(res);
   return data.user;

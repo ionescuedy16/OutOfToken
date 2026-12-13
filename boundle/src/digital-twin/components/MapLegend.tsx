@@ -58,11 +58,11 @@ export function MapLegend() {
       </details>
       <div className="section-title">Agents</div>
       <div className="agent-key">
-        <span><i style={{ background: '#67e8f9' }} />walking</span>
-        <span><i style={{ background: '#f472b6' }} />at a stage</span>
-        <span><i style={{ background: '#fbbf24' }} />food / bar</span>
-        <span><i style={{ background: '#c4b5fd' }} />browsing</span>
-        <span><i style={{ background: '#94a3b8' }} />leaving</span>
+        <span><i style={{ background: '#0284c7' }} />walking</span>
+        <span><i style={{ background: '#e11d48' }} />at a stage</span>
+        <span><i style={{ background: '#d97706' }} />food / bar</span>
+        <span><i style={{ background: '#6366f1' }} />browsing</span>
+        <span><i style={{ background: '#64748b' }} />leaving</span>
       </div>
       <div className="tiny muted">Agents drawn ×{AGENT_VISUAL_SCALE} life size for visibility. Movement is simulated, not tracked.</div>
     </div>

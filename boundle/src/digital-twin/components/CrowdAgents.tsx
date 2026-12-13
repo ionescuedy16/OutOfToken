@@ -10,7 +10,7 @@ import { useStore } from '../state/store';
 /** Shared handle so the heatmap layer can read agent positions without React re-renders. */
 export const crowdRef: { current: CrowdController | null } = { current: null };
 
-export const AGENT_VISUAL_SCALE = 1.6; // agents drawn larger than life so they stay readable from orbit
+export const AGENT_VISUAL_SCALE = 1.22; // sleek human-proportioned agents with zero overlap
 
 function personGeometry(detail: number) {
   if (detail <= 0) {
@@ -27,11 +27,11 @@ function personGeometry(detail: number) {
   return g;
 }
 
-const COL_WALK = new THREE.Color('#67e8f9');
-const COL_STAGE = new THREE.Color('#f472b6');
-const COL_FOOD = new THREE.Color('#fbbf24');
-const COL_IDLE = new THREE.Color('#c4b5fd');
-const COL_EXIT = new THREE.Color('#94a3b8');
+const COL_WALK = new THREE.Color('#0284c7');
+const COL_STAGE = new THREE.Color('#e11d48');
+const COL_FOOD = new THREE.Color('#d97706');
+const COL_IDLE = new THREE.Color('#6366f1');
+const COL_EXIT = new THREE.Color('#64748b');
 
 export function CrowdAgents({ count, detail }: { count: number; detail: number }) {
   const layout = useStore((s) => s.layout);
@@ -78,7 +78,7 @@ export function CrowdAgents({ count, detail }: { count: number; detail: number }
     const t = sharedUniforms.uTime.value;
     const arr = mesh.instanceMatrix.array as Float32Array;
     const carr = mesh.instanceColor!.array as Float32Array;
-    const scale = AGENT_VISUAL_SCALE * (dist > 700 ? 1.6 : 1);
+    const scale = AGENT_VISUAL_SCALE * (dist > 700 ? 1.35 : 1);
     const lineup = st.compare && st.viewScenario === 'B' && st.lineupB ? st.lineupB : st.lineup;
     const minute = Math.floor(st.time);
     if (liveCache.current.minute !== minute || liveCache.current.lineup !== lineup || liveCache.current.sim !== sim) {
@@ -112,10 +112,15 @@ export function CrowdAgents({ count, detail }: { count: number; detail: number }
       tmp.e.set(0, yaw, 0);
       tmp.q.setFromEuler(tmp.e);
       tmp.p.set(controller.px[i], 0.08 + bob, controller.pz[i]);
-      tmp.s.setScalar(scale);
+      // Subtle per-person height & luminance variation so crowds look organic, not cloned
+      const hVar = 0.88 + ((i * 2654435761 >>> 0) % 27) * 0.01;
+      tmp.s.set(scale * 0.96, scale * hVar, scale * 0.96);
       tmp.m.compose(tmp.p, tmp.q, tmp.s);
       tmp.m.toArray(arr, n * 16);
-      carr[n * 3] = col.r; carr[n * 3 + 1] = col.g; carr[n * 3 + 2] = col.b;
+      const cVar = 0.9 + ((i * 1597334677 >>> 0) % 21) * 0.01;
+      carr[n * 3] = Math.min(1, col.r * cVar);
+      carr[n * 3 + 1] = Math.min(1, col.g * cVar);
+      carr[n * 3 + 2] = Math.min(1, col.b * cVar);
       n++;
     }
     statsAcc.current += dt;

@@ -1,6 +1,14 @@
 import { AdaptiveDpr, PerformanceMonitor } from '@react-three/drei';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { Bloom, EffectComposer } from '@react-three/postprocessing';
+import {
+  Bloom,
+  BrightnessContrast,
+  EffectComposer,
+  HueSaturation,
+  ToneMapping,
+  Vignette,
+} from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { sharedUniforms } from '../lib/materials';
@@ -40,12 +48,28 @@ function Clock() {
   return null;
 }
 
-function NightBloom() {
-  const ref = useRef<{ intensity: number } | null>(null);
-  useFrame(() => { if (ref.current) ref.current.intensity = 0.35 + sharedUniforms.uNight.value * 0.9; });
+/** Cinematic coastal color-grading, subtle bloom & soft architectural vignette shader pass. */
+function CinematicPostFX() {
+  const bloomRef = useRef<{ intensity: number } | null>(null);
+  useFrame(() => {
+    if (bloomRef.current) {
+      bloomRef.current.intensity = 0.22 + sharedUniforms.uNight.value * 0.85;
+    }
+  });
   return (
     <EffectComposer multisampling={0}>
-      <Bloom ref={ref as never} mipmapBlur luminanceThreshold={0.75} luminanceSmoothing={0.2} intensity={0.6} radius={0.7} />
+      <Bloom
+        ref={bloomRef as never}
+        mipmapBlur
+        luminanceThreshold={0.82}
+        luminanceSmoothing={0.25}
+        intensity={0.25}
+        radius={0.62}
+      />
+      <BrightnessContrast brightness={0.02} contrast={0.08} />
+      <HueSaturation hue={0} saturation={0.1} />
+      <Vignette eskil={false} offset={0.22} darkness={0.32} />
+      <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
     </EffectComposer>
   );
 }
@@ -62,8 +86,13 @@ export default function NibiruScene() {
     <Canvas
       shadows={cfg.shadows ? 'soft' : false}
       dpr={dpr}
-      gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
-      camera={{ fov: 42, near: 0.5, far: 3500, position: [-210, 260, 330] }}
+      gl={{
+        antialias: true,
+        powerPreference: 'high-performance',
+        toneMapping: THREE.ACESFilmicToneMapping,
+        toneMappingExposure: 1.06,
+      }}
+      camera={{ fov: 42, near: 0.5, far: 3800, position: [-210, 260, 330] }}
       onPointerMissed={() => { if (!useStore.getState().editMode) useStore.getState().select(null); }}
     >
       <PerformanceMonitor
@@ -86,7 +115,7 @@ export default function NibiruScene() {
         <HoverTooltip zones={layout.zones} />
         <MapEditor3D />
       </Suspense>
-      {cfg.bloom && <NightBloom />}
+      {preset !== 'low' && <CinematicPostFX />}
     </Canvas>
   );
 }

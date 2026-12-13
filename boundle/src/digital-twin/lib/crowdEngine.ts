@@ -46,6 +46,10 @@ export class CrowdController {
   rng: () => number;
   // spatial grid (agent counts per cell)
   grid = new Uint16Array(GRID_W * GRID_H);
+  // O(K) spatial hash for non-overlapping agent separation
+  private sepHead = new Int32Array(GRID_W * GRID_H);
+  private sepNext: Int32Array;
+  private zoneBox: Float32Array = new Float32Array(0);
   lastStep = -1;
   lastSimKey = '';
   ratio = 1;
@@ -60,6 +64,7 @@ export class CrowdController {
     this.route = new Int16Array(K * MAXR); this.routeLen = new Uint8Array(K); this.routeIdx = new Uint8Array(K);
     this.fx = new Float32Array(K); this.fz = new Float32Array(K); this.idle = new Float32Array(K);
     this.exiting = new Uint8Array(K);
+    this.sepNext = new Int32Array(K);
     this.rng = mulberry32(seed);
     for (let i = 0; i < K; i++) {
       this.speed[i] = 0.9 + this.rng() * 0.6; // m/s, ESTIMATED walking speed spread
@@ -102,7 +107,9 @@ export class CrowdController {
     this.zoneIds = sim.zones.map((z) => z.id);
     this.zoneConn = []; this.zoneSpots = []; this.zoneStage = []; this.zoneCat = []; this.zoneValid = [];
     this.entranceNodes = []; this.entranceWeights = [];
-    for (const sz of sim.zones) {
+    this.zoneBox = new Float32Array(sim.zones.length * 4);
+    for (let zIdx = 0; zIdx < sim.zones.length; zIdx++) {
+      const sz = sim.zones[zIdx];
       const z = byId.get(sz.id);
       const conns = (z?.connectors ?? []).map((c) => idx.get(c)).filter((v): v is number => v !== undefined);
       this.zoneConn.push(conns);
@@ -111,7 +118,14 @@ export class CrowdController {
       if (!z) { this.zoneSpots.push(new Float32Array(0)); this.zoneStage.push(null); continue; }
       const sp = stagePoint(z);
       this.zoneStage.push(sp ? w(sp) : null);
-      this.zoneSpots.push(sampleSpots(z.polygon, footprints(z), sp, hashString(z.id), 64));
+      const wpoly = z.polygon.map((p) => w(p));
+      const bb = bbox(wpoly);
+      this.zoneBox[zIdx * 4] = bb.x0;
+      this.zoneBox[zIdx * 4 + 1] = bb.x1;
+      this.zoneBox[zIdx * 4 + 2] = bb.y0;
+      this.zoneBox[zIdx * 4 + 3] = bb.y1;
+      const spotCount = sz.category === 'stage' || sz.category === 'promenade' ? 512 : 256;
+      this.zoneSpots.push(sampleSpots(z.polygon, footprints(z), sp, hashString(z.id), spotCount));
       if (sz.category === 'entrance' && conns.length) {
         this.entranceNodes.push(conns[0]);
         this.entranceWeights.push(sim.params.entranceWeights?.[sz.id] ?? 1);
@@ -143,10 +157,92 @@ export class CrowdController {
   private pickSpot(zi: number, i: number) {
     const s = this.zoneSpots[zi];
     if (!s.length) return;
-    const k = Math.floor(this.rng() * (s.length / 2)) * 2;
-    const jitter = 1.6;
-    this.fx[i] = s[k] + (this.rng() - 0.5) * jitter;
-    this.fz[i] = s[k + 1] + (this.rng() - 0.5) * jitter;
+    const total = s.length / 2;
+    // Spread agents across unique slots via prime-stepped index + random offset to avoid clumping
+    const k = (((i * 37 + Math.floor(this.rng() * total)) % total) + total) % total;
+    const jitter = 2.4;
+    this.fx[i] = s[k * 2] + (this.rng() - 0.5) * jitter;
+    this.fz[i] = s[k * 2 + 1] + (this.rng() - 0.5) * jitter;
+  }
+
+  /** Fast O(K) spatial-hash repulsion so agents never stack or overlap each other. */
+  private separateAgents(passes = 1, minDist = 1.65) {
+    const K = this.K;
+    const head = this.sepHead;
+    const next = this.sepNext;
+    const minDistSq = minDist * minDist;
+    for (let pass = 0; pass < passes; pass++) {
+      head.fill(-1);
+      for (let i = 0; i < K; i++) {
+        if (this.mode[i] === AGENT_HIDDEN) continue;
+        const gx = Math.floor((this.px[i] - GRID_X0) / GRID_CELL);
+        const gz = Math.floor((this.pz[i] - GRID_Z0) / GRID_CELL);
+        if (gx < 0 || gz < 0 || gx >= GRID_W || gz >= GRID_H) continue;
+        const cell = gz * GRID_W + gx;
+        next[i] = head[cell];
+        head[cell] = i;
+      }
+      for (let i = 0; i < K; i++) {
+        if (this.mode[i] === AGENT_HIDDEN) continue;
+        const gx = Math.floor((this.px[i] - GRID_X0) / GRID_CELL);
+        const gz = Math.floor((this.pz[i] - GRID_Z0) / GRID_CELL);
+        if (gx < 0 || gz < 0 || gx >= GRID_W || gz >= GRID_H) continue;
+        let pushX = 0;
+        let pushZ = 0;
+        let hits = 0;
+        const x0 = Math.max(0, gx - 1), x1 = Math.min(GRID_W - 1, gx + 1);
+        const z0 = Math.max(0, gz - 1), z1 = Math.min(GRID_H - 1, gz + 1);
+        for (let cz = z0; cz <= z1; cz++) {
+          for (let cx = x0; cx <= x1; cx++) {
+            let j = head[cz * GRID_W + cx];
+            while (j !== -1) {
+              if (j !== i) {
+                const dx = this.px[i] - this.px[j];
+                const dz = this.pz[i] - this.pz[j];
+                const d2 = dx * dx + dz * dz;
+                if (d2 < minDistSq) {
+                  if (d2 < 1e-4) {
+                    const ang = ((i * 2.399963) % (Math.PI * 2));
+                    pushX += Math.cos(ang) * minDist * 0.5;
+                    pushZ += Math.sin(ang) * minDist * 0.5;
+                  } else {
+                    const d = Math.sqrt(d2);
+                    const overlap = (minDist - d) * 0.52;
+                    pushX += (dx / d) * overlap;
+                    pushZ += (dz / d) * overlap;
+                  }
+                  if (++hits >= 12) break;
+                }
+              }
+              j = next[j];
+            }
+            if (hits >= 12) break;
+          }
+          if (hits >= 12) break;
+        }
+        if (hits > 0) {
+          let nx = this.px[i] + Math.max(-1.2, Math.min(1.2, pushX));
+          let nz = this.pz[i] + Math.max(-1.2, Math.min(1.2, pushZ));
+          const zi = this.zone[i];
+          if (zi >= 0 && this.mode[i] === AGENT_IDLE && this.zoneBox.length >= (zi + 1) * 4) {
+            const b0 = zi * 4;
+            nx = Math.max(this.zoneBox[b0] + 1, Math.min(this.zoneBox[b0 + 1] - 1, nx));
+            nz = Math.max(this.zoneBox[b0 + 2] + 1, Math.min(this.zoneBox[b0 + 3] - 1, nz));
+            const st = this.zoneStage[zi];
+            if (st) {
+              const sdx = nx - st[0], sdz = nz - st[1];
+              const sd = Math.hypot(sdx, sdz);
+              if (sd > 0.01 && sd < 9.5) {
+                nx = st[0] + (sdx / sd) * 9.5;
+                nz = st[1] + (sdz / sd) * 9.5;
+              }
+            }
+          }
+          this.px[i] = nx;
+          this.pz[i] = nz;
+        }
+      }
+    }
   }
 
   /** Build a node route from the agent's position to zone zi (or to an exit node when zi < 0). */
@@ -230,8 +326,10 @@ export class CrowdController {
         for (let c = 0; c < want[j] && i < K; c++, i++) {
           this.zone[i] = j; this.exiting[i] = 0;
           const s = this.zoneSpots[j];
-          const k = Math.floor(this.rng() * (s.length / 2)) * 2;
-          this.px[i] = s[k] + (this.rng() - 0.5) * 2; this.pz[i] = s[k + 1] + (this.rng() - 0.5) * 2;
+          const total = Math.max(1, s.length / 2);
+          const slotIdx = (c * 13 + Math.floor(this.rng() * 5)) % total;
+          const k = slotIdx * 2;
+          this.px[i] = s[k] + (this.rng() - 0.5) * 2.2; this.pz[i] = s[k + 1] + (this.rng() - 0.5) * 2.2;
           if (this.rng() < transitShare && this.zoneConn.length) {
             // place in-transit agents on a nearby graph node, walking in
             const other = Math.floor(this.rng() * Z);
@@ -248,6 +346,7 @@ export class CrowdController {
         }
       }
       for (; i < K; i++) { this.zone[i] = -1; this.mode[i] = AGENT_HIDDEN; this.exiting[i] = 0; }
+      this.separateAgents(4, 1.75);
       this.count();
       return;
     }
@@ -379,6 +478,7 @@ export class CrowdController {
         }
       }
     }
+    this.separateAgents(1, 1.65);
     this.walkingCount = walking;
   }
 }
@@ -390,17 +490,32 @@ function sampleSpots(poly: Px[], obstacles: Px[][], stage: Px | null, seed: numb
   const bb = bbox(wpoly);
   const st = stage ? w(stage) : null;
   const maxd = Math.hypot(bb.x1 - bb.x0, bb.y1 - bb.y0);
+  const approxArea = Math.max(25, (bb.x1 - bb.x0) * (bb.y1 - bb.y0) * 0.65);
+  // Blue-noise minimum spacing scaled to zone size so spots spread evenly across the entire polygon
+  let minSpacing = Math.max(1.4, Math.min(4.8, Math.sqrt(approxArea / count) * 0.72));
   const out: number[] = [];
   let tries = 0;
-  while (out.length < count * 2 && tries++ < count * 60) {
+  const maxTries = count * 45;
+  while (out.length < count * 2 && tries++ < maxTries) {
+    // Relax spacing slightly in second half of attempts so small/narrow zones still fill
+    if (tries === Math.floor(maxTries * 0.55)) minSpacing *= 0.65;
+    if (tries === Math.floor(maxTries * 0.8)) minSpacing *= 0.5;
     const x = bb.x0 + rng() * (bb.x1 - bb.x0);
     const z = bb.y0 + rng() * (bb.y1 - bb.y0);
     if (!pointInPolygon(x, z, wpoly)) continue;
     if (wobs.some((o) => pointInPolygon(x, z, o))) continue;
     if (st) {
       const d = Math.hypot(x - st[0], z - st[1]);
-      if (d < 9 || rng() > Math.exp(-d / (0.45 * maxd))) continue;
+      // Natural festival crowd gradient: denser near stage, smoothly dispersed across the full arena floor
+      if (d < 9.5 || rng() > 0.32 + 0.68 * Math.exp(-d / (0.85 * maxd))) continue;
     }
+    const minSq = minSpacing * minSpacing;
+    let tooClose = false;
+    for (let j = 0; j < out.length; j += 2) {
+      const dx = out[j] - x, dz = out[j + 1] - z;
+      if (dx * dx + dz * dz < minSq) { tooClose = true; break; }
+    }
+    if (tooClose) continue;
     out.push(x, z);
   }
   if (!out.length) {

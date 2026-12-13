@@ -2,32 +2,15 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { LAYOUT, flatGeometry, m, pointInPolygon, ribbonGeometry, w, bbox } from '../lib/geo';
-import { G, makeWaterMaterial, mat, sharedUniforms, voxelMat, type VoxelTexKind } from '../lib/materials';
+import { G, makeWaterMaterial, mat, sharedUniforms } from '../lib/materials';
 import { mulberry32 } from '../lib/rng';
 import type { Px } from '../lib/types';
 import { InstancedSet, type InstanceSpec } from './Instanced';
 
-function Flat({
-  poly,
-  color,
-  y,
-  rough = 0.95,
-  receive = true,
-  voxel,
-  repeat = 0.14,
-}: {
-  poly: Px[];
-  color: string;
-  y: number;
-  rough?: number;
-  receive?: boolean;
-  voxel?: VoxelTexKind;
-  repeat?: number;
-}) {
+function Flat({ poly, color, y, rough = 0.95, receive = true }: { poly: Px[]; color: string; y: number; rough?: number; receive?: boolean }) {
   const g = useMemo(() => flatGeometry(poly), [poly]);
   useEffect(() => () => g.dispose(), [g]);
-  const material = voxel ? voxelMat(voxel, repeat, repeat, rough, color) : mat(color, { rough });
-  return <mesh geometry={g} position-y={y} material={material} receiveShadow={receive} />;
+  return <mesh geometry={g} position-y={y} material={mat(color, { rough })} receiveShadow={receive} />;
 }
 
 function Sea() {
@@ -146,7 +129,7 @@ function treesFromLayout(factor: number) {
   return pts;
 }
 
-const TREE_GREENS = ['#4ca332', '#5cb53d', '#3e8e28', '#6ac44a', '#489b2f', '#57ad3a'];
+const TREE_GREENS = ['#4d7c2f', '#5f8f36', '#6f9f3f', '#3f6b2a', '#7aa84a', '#8fb35a'];
 
 export function Trees({ factor, detail }: { factor: number; detail: number }) {
   const { trunks, crowns, crowns2 } = useMemo(() => {
@@ -154,63 +137,20 @@ export function Trees({ factor, detail }: { factor: number; detail: number }) {
     const trunks: InstanceSpec[] = [], crowns: InstanceSpec[] = [], crowns2: InstanceSpec[] = [];
     for (const [px, py, r] of pts) {
       const [x, z] = w([px, py]);
-      // Classic Minecraft oak tree: blocky trunk + 2-tier stacked blocky leaf cubes
-      const h = Math.round(4 + r * 4);
-      const cr = Math.round(3 + r * 2);
-      trunks.push({ p: [x, h * 0.4, z], s: [0.9, h * 0.8, 0.9] });
-      crowns.push({
-        p: [x, h * 0.82, z],
-        s: [cr, cr * 0.65, cr],
-        c: TREE_GREENS[Math.floor(r * 97) % TREE_GREENS.length],
-      });
-      crowns2.push({
-        p: [x, h * 0.82 + cr * 0.48, z],
-        s: [cr * 0.68, cr * 0.45, cr * 0.68],
-        c: TREE_GREENS[Math.floor(r * 53) % TREE_GREENS.length],
-      });
+      const h = 4 + r * 5;
+      const cr = 2.6 + r * 2.4;
+      trunks.push({ p: [x, h * 0.35, z], s: [0.35, h * 0.7, 0.35] });
+      crowns.push({ p: [x, h * 0.75, z], s: [cr, cr * 0.9, cr], r: [0, r * 6, 0], c: TREE_GREENS[Math.floor(r * 97) % TREE_GREENS.length] });
+      if (detail >= 2 && r > 0.4) crowns2.push({ p: [x + cr * 0.4, h * 0.95, z - cr * 0.2], s: cr * 0.6, c: TREE_GREENS[Math.floor(r * 53) % TREE_GREENS.length] });
     }
     return { trunks, crowns, crowns2 };
-  }, [factor]);
+  }, [factor, detail]);
+  const crownGeo = detail >= 2 ? G.sphere(10) : G.sphere(6);
   return (
     <group>
-      <InstancedSet geometry={G.box()} material={voxelMat('bark', 1, 2, 0.95)} items={trunks} castShadow={detail >= 1} />
-      <InstancedSet geometry={G.box()} material={voxelMat('leaves', 2, 2, 0.92)} items={crowns} castShadow={detail >= 1} />
-      <InstancedSet geometry={G.box()} material={voxelMat('leaves', 2, 2, 0.92)} items={crowns2} castShadow={detail >= 2} />
-    </group>
-  );
-}
-
-/** Iconic Minecraft 3D blocky voxel clouds drifting gently across the sky. */
-function VoxelClouds() {
-  const groupRef = useRef<THREE.Group>(null);
-  const clouds = useMemo<InstanceSpec[]>(() => {
-    const rng = mulberry32(404);
-    const out: InstanceSpec[] = [];
-    for (let i = 0; i < 34; i++) {
-      const x = (rng() - 0.5) * 1500;
-      const z = (rng() - 0.5) * 1500;
-      const y = 148 + Math.floor(rng() * 3) * 6;
-      const w1 = 28 + Math.floor(rng() * 5) * 12;
-      const d1 = 18 + Math.floor(rng() * 4) * 10;
-      out.push({ p: [x, y, z], s: [w1, 4.5, d1] });
-      if (rng() > 0.35) {
-        out.push({ p: [x + w1 * 0.3, y, z + d1 * 0.35], s: [w1 * 0.6, 4.5, d1 * 0.7] });
-      }
-    }
-    return out;
-  }, []);
-  useFrame((_, dt) => {
-    if (groupRef.current) {
-      groupRef.current.position.x = (groupRef.current.position.x + dt * 2.2) % 600;
-    }
-  });
-  return (
-    <group ref={groupRef}>
-      <InstancedSet
-        geometry={G.box()}
-        material={mat('#ffffff', { rough: 1, transparent: true, opacity: 0.86, emissive: '#fff7e8', ei: 0.18 })}
-        items={clouds}
-      />
+      <InstancedSet geometry={G.cyl(5)} material={mat('#6b4a2e')} items={trunks} />
+      <InstancedSet geometry={crownGeo} material={mat('#ffffff', { rough: 0.9 })} items={crowns} castShadow={detail >= 2} />
+      <InstancedSet geometry={crownGeo} material={mat('#ffffff', { rough: 0.9 })} items={crowns2} />
     </group>
   );
 }
@@ -223,19 +163,19 @@ export function Palms({ detail }: { detail: number }) {
       const [x, z] = w(p);
       const h = 7 + rng() * 3;
       const lean = (rng() - 0.5) * 0.15;
-      trunks.push({ p: [x, h / 2, z], s: [0.55, h, 0.55], r: [lean, 0, lean] });
-      const nF = detail >= 2 ? 6 : 4;
+      trunks.push({ p: [x, h / 2, z], s: [0.3, h, 0.3], r: [lean, 0, lean] });
+      const nF = detail >= 2 ? 8 : 5;
       for (let k = 0; k < nF; k++) {
-        const a = (k / nF) * Math.PI * 2;
-        fronds.push({ p: [x + Math.sin(a) * 1.6, h - 0.2, z + Math.cos(a) * 1.6], s: [1.1, 0.45, 3.2], r: [0.28, a, 0], c: k % 2 ? '#439c34' : '#58b346' });
+        const a = (k / nF) * Math.PI * 2 + rng();
+        fronds.push({ p: [x + Math.sin(a) * 1.6, h - 0.3, z + Math.cos(a) * 1.6], s: [0.9, 0.12, 3.4], r: [0.35, a, 0], c: k % 2 ? '#3f8f3a' : '#55a945' });
       }
     }
     return { trunks, fronds };
   }, [detail]);
   return (
     <group>
-      <InstancedSet geometry={G.box()} material={voxelMat('bark', 1, 3, 0.94, '#b89468')} items={trunks} />
-      <InstancedSet geometry={G.box()} material={voxelMat('leaves', 1, 2, 0.9)} items={fronds} />
+      <InstancedSet geometry={G.cyl(6)} material={mat('#8c6a43')} items={trunks} />
+      <InstancedSet geometry={G.box()} material={mat('#ffffff')} items={fronds} />
     </group>
   );
 }
@@ -411,18 +351,13 @@ export function EnvironmentScene({ detail, treeFactor }: { detail: number; treeF
     <group>
       <mesh rotation-x={-Math.PI / 2} position={[-630, -0.05, 0]} receiveShadow>
         <planeGeometry args={[1740, 2400]} />
-        <primitive object={voxelMat('grass', 280, 380, 0.96, '#90bf68')} attach="material" />
+        <meshStandardMaterial color="#5d7a3a" roughness={1} />
       </mesh>
       <Sea />
-      <VoxelClouds />
-      <Flat poly={gnd.beach} color="#ffffff" y={0.02} voxel="sand" repeat={0.18} />
-      {gnd.grassPatches.map((p, i) => (
-        <Flat key={i} poly={p} color={i < 4 ? '#c2ed9c' : '#b2e089'} y={0.03} voxel="grass" repeat={0.2} />
-      ))}
-      <Flat poly={gnd.venueSand} color="#ffffff" y={0.035} voxel="sandstone" repeat={0.16} />
-      {gnd.grassPatches.slice(0, 4).map((p, i) => (
-        <Flat key={`g${i}`} poly={p} color="#c8f2a2" y={0.045} voxel="grass" repeat={0.22} />
-      ))}
+      <Flat poly={gnd.beach} color="#eed9a8" y={0.02} />
+      {gnd.grassPatches.map((p, i) => <Flat key={i} poly={p} color={i < 4 ? '#86c06a' : '#79b35d'} y={0.03} />)}
+      <Flat poly={gnd.venueSand} color="#efe4cf" y={0.035} />
+      {gnd.grassPatches.slice(0, 4).map((p, i) => <Flat key={`g${i}`} poly={p} color="#8ccb6c" y={0.045} />)}
       <Roads />
       <Railway detail={detail} />
       <Parking detail={detail} />

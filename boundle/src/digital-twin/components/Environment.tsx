@@ -2,15 +2,32 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { LAYOUT, flatGeometry, m, pointInPolygon, ribbonGeometry, w, bbox } from '../lib/geo';
-import { G, makeWaterMaterial, mat, sharedUniforms } from '../lib/materials';
+import { G, groundMat, makeWaterMaterial, mat, sharedUniforms, type GroundTexKind } from '../lib/materials';
 import { mulberry32 } from '../lib/rng';
 import type { Px } from '../lib/types';
 import { InstancedSet, type InstanceSpec } from './Instanced';
 
-function Flat({ poly, color, y, rough = 0.95, receive = true }: { poly: Px[]; color: string; y: number; rough?: number; receive?: boolean }) {
+function Flat({
+  poly,
+  color,
+  y,
+  rough = 0.94,
+  receive = true,
+  kind,
+  repeat = 0.035,
+}: {
+  poly: Px[];
+  color: string;
+  y: number;
+  rough?: number;
+  receive?: boolean;
+  kind?: GroundTexKind;
+  repeat?: number;
+}) {
   const g = useMemo(() => flatGeometry(poly), [poly]);
   useEffect(() => () => g.dispose(), [g]);
-  return <mesh geometry={g} position-y={y} material={mat(color, { rough })} receiveShadow={receive} />;
+  const material = kind ? groundMat(kind, repeat, repeat, color, rough) : mat(color, { rough });
+  return <mesh geometry={g} position-y={y} material={material} receiveShadow={receive} />;
 }
 
 function Sea() {
@@ -129,7 +146,7 @@ function treesFromLayout(factor: number) {
   return pts;
 }
 
-const TREE_GREENS = ['#4d7c2f', '#5f8f36', '#6f9f3f', '#3f6b2a', '#7aa84a', '#8fb35a'];
+const TREE_GREENS = ['#3c6b34', '#4a7c3f', '#588c49', '#325a2b', '#639652', '#447238'];
 
 export function Trees({ factor, detail }: { factor: number; detail: number }) {
   const { trunks, crowns, crowns2 } = useMemo(() => {
@@ -137,20 +154,20 @@ export function Trees({ factor, detail }: { factor: number; detail: number }) {
     const trunks: InstanceSpec[] = [], crowns: InstanceSpec[] = [], crowns2: InstanceSpec[] = [];
     for (const [px, py, r] of pts) {
       const [x, z] = w([px, py]);
-      const h = 4 + r * 5;
+      const h = 4.2 + r * 5;
       const cr = 2.6 + r * 2.4;
-      trunks.push({ p: [x, h * 0.35, z], s: [0.35, h * 0.7, 0.35] });
-      crowns.push({ p: [x, h * 0.75, z], s: [cr, cr * 0.9, cr], r: [0, r * 6, 0], c: TREE_GREENS[Math.floor(r * 97) % TREE_GREENS.length] });
-      if (detail >= 2 && r > 0.4) crowns2.push({ p: [x + cr * 0.4, h * 0.95, z - cr * 0.2], s: cr * 0.6, c: TREE_GREENS[Math.floor(r * 53) % TREE_GREENS.length] });
+      trunks.push({ p: [x, h * 0.35, z], s: [0.38, h * 0.7, 0.38] });
+      crowns.push({ p: [x, h * 0.76, z], s: [cr, cr * 0.88, cr], r: [0, r * 6, 0], c: TREE_GREENS[Math.floor(r * 97) % TREE_GREENS.length] });
+      if (detail >= 1 && r > 0.35) crowns2.push({ p: [x + cr * 0.36, h * 0.96, z - cr * 0.22], s: cr * 0.62, c: TREE_GREENS[Math.floor(r * 53) % TREE_GREENS.length] });
     }
     return { trunks, crowns, crowns2 };
   }, [factor, detail]);
-  const crownGeo = detail >= 2 ? G.sphere(10) : G.sphere(6);
+  const crownGeo = detail >= 2 ? G.sphere(12) : G.sphere(8);
   return (
     <group>
-      <InstancedSet geometry={G.cyl(5)} material={mat('#6b4a2e')} items={trunks} />
-      <InstancedSet geometry={crownGeo} material={mat('#ffffff', { rough: 0.9 })} items={crowns} castShadow={detail >= 2} />
-      <InstancedSet geometry={crownGeo} material={mat('#ffffff', { rough: 0.9 })} items={crowns2} />
+      <InstancedSet geometry={G.cyl(6)} material={mat('#5f432b', { rough: 0.95 })} items={trunks} castShadow={detail >= 1} />
+      <InstancedSet geometry={crownGeo} material={mat('#ffffff', { rough: 0.88 })} items={crowns} castShadow={detail >= 1} />
+      <InstancedSet geometry={crownGeo} material={mat('#ffffff', { rough: 0.88 })} items={crowns2} castShadow={detail >= 2} />
     </group>
   );
 }
@@ -351,13 +368,17 @@ export function EnvironmentScene({ detail, treeFactor }: { detail: number; treeF
     <group>
       <mesh rotation-x={-Math.PI / 2} position={[-630, -0.05, 0]} receiveShadow>
         <planeGeometry args={[1740, 2400]} />
-        <meshStandardMaterial color="#5d7a3a" roughness={1} />
+        <primitive object={groundMat('grass', 38, 52, '#99b879', 0.96)} attach="material" />
       </mesh>
       <Sea />
-      <Flat poly={gnd.beach} color="#eed9a8" y={0.02} />
-      {gnd.grassPatches.map((p, i) => <Flat key={i} poly={p} color={i < 4 ? '#86c06a' : '#79b35d'} y={0.03} />)}
-      <Flat poly={gnd.venueSand} color="#efe4cf" y={0.035} />
-      {gnd.grassPatches.slice(0, 4).map((p, i) => <Flat key={`g${i}`} poly={p} color="#8ccb6c" y={0.045} />)}
+      <Flat poly={gnd.beach} color="#f6e7c4" y={0.02} kind="sand" repeat={0.045} rough={0.93} />
+      {gnd.grassPatches.map((p, i) => (
+        <Flat key={i} poly={p} color={i < 4 ? '#b7d49a' : '#a8c78b'} y={0.03} kind="grass" repeat={0.05} rough={0.95} />
+      ))}
+      <Flat poly={gnd.venueSand} color="#f3ecde" y={0.035} kind="plaza" repeat={0.03} rough={0.88} />
+      {gnd.grassPatches.slice(0, 4).map((p, i) => (
+        <Flat key={`g${i}`} poly={p} color="#bdd99f" y={0.045} kind="grass" repeat={0.055} rough={0.95} />
+      ))}
       <Roads />
       <Railway detail={detail} />
       <Parking detail={detail} />

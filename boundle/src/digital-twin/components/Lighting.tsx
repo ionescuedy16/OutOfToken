@@ -1,3 +1,4 @@
+import { Environment, Lightformer } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -169,7 +170,7 @@ export function Lighting({ shadows, shadowMap }: { shadows: boolean; shadowMap: 
     fog.color.copy(bg);
 
     const elev = 1 - n * 0.62;
-    const sunX = -260, sunY = 390 * elev + 55, sunZ = 190;
+    const sunX = -280, sunY = 330 * elev + 55, sunZ = 210;
     skyMat.uniforms.uTime.value = sharedUniforms.uTime.value;
     skyMat.uniforms.uNight.value = n;
     skyMat.uniforms.uSunDir.value.set(sunX, sunY, sunZ).normalize();
@@ -185,12 +186,17 @@ export function Lighting({ shadows, shadowMap }: { shadows: boolean; shadowMap: 
 
   return (
     <>
+      <Environment resolution={256} frames={1} environmentIntensity={0.55}>
+        <Lightformer form="ring" intensity={1.8} position={[-60, 80, 40]} scale={80} color="#fff3dc" target={[0, 0, 0]} />
+        <Lightformer form="rect" intensity={1.1} position={[0, 100, 0]} rotation={[Math.PI / 2, 0, 0]} scale={[200, 200, 1]} color="#b8dcf7" />
+        <Lightformer form="rect" intensity={0.7} position={[120, 18, 0]} rotation={[0, -Math.PI / 2, 0]} scale={[200, 40, 1]} color="#7ec8d9" />
+      </Environment>
       <mesh material={skyMat} renderOrder={-100} frustumCulled={false}>
         <sphereGeometry args={[2200, 32, 20]} />
       </mesh>
       <hemisphereLight ref={hemi} args={['#d8f0ff', '#8f7d60', 1.25]} />
       <ambientLight ref={amb} intensity={0.28} color="#f5efe4" />
-      <directionalLight ref={sun} position={[-260, 445, 190]} intensity={2.75} castShadow={shadows} />
+      <directionalLight ref={sun} position={[-280, 385, 210]} intensity={2.75} castShadow={shadows} />
     </>
   );
 }

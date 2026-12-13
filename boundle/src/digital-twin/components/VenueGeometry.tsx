@@ -21,12 +21,12 @@ import {
  * Overlays (heatmap, flows) start at 0.28 m, so everything here stays below 0.25 m.
  */
 const PAVING: Record<string, { color: string; rank: number }> = {
-  promenade: { color: '#d39a7c', rank: 3 },
-  plaza: { color: '#e0b49a', rank: 2 },
-  path: { color: '#b8aea0', rank: 1 },
-  trail: { color: '#a8865e', rank: 0 },
+  promenade: { color: '#dfd4c3', rank: 3 },
+  plaza: { color: '#ebe3d5', rank: 2 },
+  path: { color: '#cbc6bc', rank: 1 },
+  trail: { color: '#cbb99a', rank: 0 },
 };
-const CURB_COLOR = '#4a4038';
+const CURB_COLOR = '#8e8579';
 const CURB_EXTRA = 1.6; // metres of curb visible around each strip (0.8 per side)
 const Y_CURB = 0.12, Y_PROM_AREA = 0.15, Y_PAVE = 0.18, Y_STRIPE = 0.21;
 
@@ -98,11 +98,11 @@ export function PathPaving({ layout }: { layout: LayoutDoc }) {
   return (
     <group>
       <mesh geometry={built.curb} material={mat(CURB_COLOR, { rough: 0.95 })} receiveShadow />
-      {promArea && <mesh geometry={promArea} position-y={Y_PROM_AREA} material={mat('#e6c3ad', { rough: 0.9 })} receiveShadow />}
+      {promArea && <mesh geometry={promArea} position-y={Y_PROM_AREA} material={mat('#e6dfd2', { rough: 0.9 })} receiveShadow />}
       {built.kinds.map(({ kind, geom }) => (
-        <mesh key={kind} geometry={geom} material={mat(PAVING[kind].color, { rough: 0.85, emissive: PAVING[kind].color, ei: 0.08 })} receiveShadow />
+        <mesh key={kind} geometry={geom} material={mat(PAVING[kind].color, { rough: 0.86 })} receiveShadow />
       ))}
-      <mesh geometry={built.stripes} material={mat('#f5e1d3', { rough: 0.8, emissive: '#f5e1d3', ei: 0.15 })} />
+      <mesh geometry={built.stripes} material={mat('#f7f2e8', { rough: 0.82 })} />
     </group>
   );
 }

@@ -2,7 +2,9 @@
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+import math
 from pathlib import Path
 from typing import Annotated
 
@@ -79,6 +81,16 @@ class AttendeeItineraryRequest(Contract):
     min_break_minutes: int = Field(default=20, ge=0, le=180)
     max_continuous_minutes: int = Field(default=180, ge=30, le=720)
     diversity_weight: float = Field(default=0.15, ge=0.0, le=2.0)
+
+
+class RankArtistItem(Contract):
+    id: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=120)
+
+
+class RankLineupRequest(Contract):
+    artists: list[RankArtistItem] = Field(min_length=1, max_length=100)
+    country: Country = "RO"
 
 
 class FirecrawlResearchRequest(Contract):
@@ -317,6 +329,103 @@ def build_optimization_router(store, forecasts, research_store, critique_model=N
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except FirecrawlError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @router.post("/optimization/rank-lineup")
+    def rank_lineup_artists(req: RankLineupRequest) -> dict:
+        """Fetch real artist popularity/listeners once per artist (cached in SQLite) to rank daily importance."""
+        cache_ns = "artist_rank_v2"
+
+        def score_artist(listeners: float | None, popularity: float | None, ro_reach: float | None) -> tuple[float, str]:
+            score = 0.0
+            if listeners and listeners > 0:
+                # 10k -> ~28, 100k -> ~42, 1M -> ~58, 10M -> ~74, 50M+ -> ~92
+                score = max(score, min(98.0, max(18.0, 12.0 + math.log10(max(1000.0, listeners)) * 10.6)))
+            if popularity is not None and popularity > 0:
+                score = max(score, min(96.0, float(popularity)))
+            if ro_reach and ro_reach > 0:
+                ro_boost = min(14.0, math.log10(max(100.0, ro_reach)) * 2.4)
+                score = min(99.0, score + ro_boost)
+            if score <= 0:
+                score = 32.0
+            tier = (
+                "Headliner" if score >= 78
+                else "Co-Headliner" if score >= 62
+                else "Mid-Tier" if score >= 45
+                else "Opener"
+            )
+            return round(score, 1), tier
+
+        def lookup_one(item: RankArtistItem) -> dict:
+            cache_key = f"{req.country}:{item.name.strip().lower()}"
+            cached = research_store.get(cache_ns, cache_key)
+            if isinstance(cached, dict) and cached.get("importance_score") is not None:
+                return {**cached, "id": item.id, "cached": True}
+
+            # 1. Check if artist_id already has a full researched profile in SQLite
+            existing = forecasts.research.cached(item.id, req.country)
+            listeners = popularity = ro_reach = None
+            source_label = "Estimated"
+            genres: list[str] = []
+
+            if existing is not None:
+                p = existing.profile
+                genres = list(p.genres[:4])
+                sp = p.metrics.get("spotify_monthly_listeners") or p.metrics.get("soundcharts_platform_listeners")
+                pop = p.metrics.get("spotify_popularity")
+                if sp and sp.value is not None:
+                    listeners = float(sp.value)
+                    source_label = "Soundcharts"
+                if pop and pop.value is not None:
+                    popularity = float(pop.value)
+                if p.market and p.market.monthly_listeners and p.market.monthly_listeners.value:
+                    ro_reach = float(p.market.monthly_listeners.value)
+            else:
+                # 2. Fast one-time lookup via Soundcharts (preferred) or quick search
+                try:
+                    search_res = forecasts.research.search(item.name, req.country)
+                    candidates = getattr(search_res, "candidates", None) or []
+                    best = next((c for c in candidates if c.id.startswith("sc:")), candidates[0] if candidates else None)
+                    if best is not None:
+                        res = forecasts.research.research(
+                            ResearchRequest(artist_id=best.id, country=req.country, mode="quick"),
+                            refresh=False,
+                        )
+                        p = res.profile
+                        genres = list(p.genres[:4])
+                        sp = p.metrics.get("spotify_monthly_listeners") or p.metrics.get("soundcharts_platform_listeners")
+                        pop = p.metrics.get("spotify_popularity")
+                        if sp and sp.value is not None:
+                            listeners = float(sp.value)
+                            source_label = "Soundcharts"
+                        if pop and pop.value is not None:
+                            popularity = float(pop.value)
+                            if source_label == "Estimated":
+                                source_label = "Soundcharts"
+                        if p.market and p.market.monthly_listeners and p.market.monthly_listeners.value:
+                            ro_reach = float(p.market.monthly_listeners.value)
+                except Exception:
+                    pass
+
+            imp, tier = score_artist(listeners, popularity, ro_reach)
+            record = {
+                "id": item.id,
+                "name": item.name,
+                "spotify_monthly_listeners": int(listeners) if listeners else None,
+                "spotify_popularity": round(popularity, 1) if popularity else None,
+                "ro_reach": int(ro_reach) if ro_reach else None,
+                "genres": genres,
+                "importance_score": imp,
+                "tier": tier,
+                "source": source_label,
+                "cached": False,
+            }
+            if source_label != "Estimated":
+                research_store.put(cache_ns, cache_key, record, ttl=30 * 86400)
+            return record
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ranked = list(pool.map(lookup_one, req.artists))
+        return {"country": req.country, "artists": ranked}
 
     @router.get("/research/scientific-database")
     def get_scientific_database() -> dict:

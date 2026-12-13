@@ -322,6 +322,29 @@ export const deleteFestivalStage = (stageId: string) =>
     method: 'DELETE',
   });
 
+export interface RankedArtistMetric {
+  id: string;
+  name: string;
+  spotify_monthly_listeners: number | null;
+  spotify_popularity: number | null;
+  ro_reach: number | null;
+  genres: string[];
+  importance_score: number;
+  tier: 'Headliner' | 'Co-Headliner' | 'Mid-Tier' | 'Opener';
+  source: string;
+  cached: boolean;
+}
+
+export const rankLineupArtists = (
+  artists: Array<{ id: string; name: string }>,
+  country: string
+) =>
+  apiJson<{ country: string; artists: RankedArtistMetric[] }>('/api/optimization/rank-lineup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ artists, country }),
+  });
+
 export const runParetoOptimization = (payload: unknown) =>
   apiJson<Record<string, unknown>>('/api/optimization/pareto', {
     method: 'POST',

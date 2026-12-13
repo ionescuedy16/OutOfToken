@@ -52,7 +52,7 @@ function LineupEditor() {
     <div className="stack">
       <p className="tiny muted">{SAMPLE_LINEUP.note} <Prov s="SIMULATED" /></p>
       <div className="grid2">
-        <label>Attendees (simulation parameter)<input type="number" min={1000} max={300000} step={1000} value={params.population} onChange={(e) => useStore.setState({ params: { ...params, population: Math.max(1000, Math.min(300000, +e.target.value || 1000)) }, lineupDirty: true })} /></label>
+        <label>Attendees (simulation parameter)<input type="number" min={1000} max={1000000} step={1000} value={params.population} onChange={(e) => useStore.setState({ params: { ...params, population: Math.max(1000, Math.min(1000000, +e.target.value || 1000)) }, lineupDirty: true })} /></label>
         <label>Random seed<input type="number" min={0} value={params.seed} onChange={(e) => useStore.setState({ params: { ...params, seed: Math.max(0, Math.floor(+e.target.value || 0)) }, lineupDirty: true })} /></label>
       </div>
       <div className="lineup">

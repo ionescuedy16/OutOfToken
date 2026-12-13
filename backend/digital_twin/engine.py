@@ -66,7 +66,7 @@ class SimParams:
         for k, v in (d or {}).items():
             if hasattr(p, k) and v is not None:
                 setattr(p, k, v)
-        p.population = int(max(100, min(300_000, p.population)))
+        p.population = int(max(100, min(1_000_000, p.population)))
         p.seed = int(p.seed) & 0x7FFFFFFF
         return p
 

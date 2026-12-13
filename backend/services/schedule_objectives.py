@@ -99,12 +99,16 @@ class ScheduleObjectives:
 
         peak_ratio = max((peak / self.scheduler.stages[stage].modeled_capacity
                           for stage, peak in peaks.items() if self.scheduler.stages[stage].modeled_capacity), default=0.0)
+        crowd_safety = 1 / (1 + max(0.0, peak_ratio - 0.85) * 3.0 + 0.35 * peak_ratio + excess / max(1, capacity_minutes))
+        expected_stages = max(1, min(len(placements), len(peaks)))
+        stage_spread = len(stages_used) / expected_stages
+        distribution = 0.60 * crowd_safety + 0.40 * stage_spread if self.potential else None
         diversity = entropy / (opportunity_minutes * log(len(self.vocabulary))) if (
             opportunity_minutes and len(self.vocabulary) > 1
         ) else (0.0 if opportunity_minutes else None)
         return {
             "audience_satisfaction": min(1.0, attainable / self.potential) if self.potential else None,
-            "audience_distribution": 1 / (1 + peak_ratio + excess / max(1, capacity_minutes)) if self.potential else None,
+            "audience_distribution": distribution,
             "artist_exposure": exposure / exposure_count if exposure_count else None,
             "genre_diversity": diversity,
             "diagnostics": {

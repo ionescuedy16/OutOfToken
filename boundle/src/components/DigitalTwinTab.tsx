@@ -368,7 +368,7 @@ export function DigitalTwinTab({
   const [gl] = useState(() => webglAvailable());
   const [showSidebar, setShowSidebar] = useState(true);
   const [useSample, setUseSample] = useState(false);
-  const [selectedDay, setSelectedDay] = useState<number | 'all'>('all');
+  const [selectedDay, setSelectedDay] = useState<number>(1);
   const lastSyncSig = useRef<string>('');
 
   const artistMap = useMemo(
@@ -386,6 +386,14 @@ export function DigitalTwinTab({
         : null,
     [workspaceName, activeIteration, artistMap, selectedDay]
   );
+
+  // If the current selectedDay doesn't exist in this iteration's schedule, snap to its first available day
+  useEffect(() => {
+    if (!builtLineup || builtLineup.availableDays.length === 0) return;
+    if (!builtLineup.availableDays.includes(selectedDay)) {
+      setSelectedDay(builtLineup.availableDays[0]);
+    }
+  }, [builtLineup, selectedDay]);
 
   const syncLineupToMap = useCallback(
     (target: { lineup: Lineup; mode: 'optimized' | 'selected' } | null, forceSample = false) => {
@@ -547,25 +555,11 @@ export function DigitalTwinTab({
             NIBIRU Sample
           </button>
 
-          {!useSample && builtLineup && builtLineup.availableDays.length > 1 && (
+          {!useSample && builtLineup && builtLineup.availableDays.length > 0 && (
             <div className="ml-auto flex flex-wrap items-center gap-1">
               <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-[#7A7973]">
-                Day:
+                Simulate Day:
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  lastSyncSig.current = '';
-                  setSelectedDay('all');
-                }}
-                className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition ${
-                  selectedDay === 'all'
-                    ? 'border-[#141414] bg-[#141414] text-white'
-                    : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#4A4A46] hover:border-[#141414]'
-                }`}
-              >
-                All (Staggered)
-              </button>
               {builtLineup.availableDays.map((d) => (
                 <button
                   key={d}
@@ -574,7 +568,7 @@ export function DigitalTwinTab({
                     lastSyncSig.current = '';
                     setSelectedDay(d);
                   }}
-                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition ${
+                  className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-semibold transition ${
                     selectedDay === d
                       ? 'border-[#141414] bg-[#141414] text-white'
                       : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#4A4A46] hover:border-[#141414]'

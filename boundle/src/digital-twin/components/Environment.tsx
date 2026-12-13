@@ -375,7 +375,7 @@ export function EnvironmentScene({ detail, treeFactor }: { detail: number; treeF
       {gnd.grassPatches.map((p, i) => (
         <Flat key={i} poly={p} color={i < 4 ? '#7eb55e' : '#70a652'} y={0.03} kind="grass" repeat={0.05} rough={1.0} />
       ))}
-      <Flat poly={gnd.venueSand} color="#ebe2d2" y={0.035} kind="plaza" repeat={0.03} rough={0.9} />
+      <Flat poly={gnd.venueSand} color="#79b058" y={0.035} kind="grass" repeat={0.045} rough={1.0} />
       {gnd.grassPatches.slice(0, 4).map((p, i) => (
         <Flat key={`g${i}`} poly={p} color="#84bc64" y={0.045} kind="grass" repeat={0.055} rough={1.0} />
       ))}

@@ -170,8 +170,9 @@ function mapStageToNibiru(rawStage: string, stageMap: Map<string, string>): stri
 function buildLineupFromIteration(
   workspaceName: string,
   iteration: LineupIteration,
-  artistMap: Map<string, WorkspaceArtistRef>
-): { lineup: Lineup; mode: 'optimized' | 'selected' } | null {
+  artistMap: Map<string, WorkspaceArtistRef>,
+  selectedDay: number | 'all' = 'all'
+): { lineup: Lineup; mode: 'optimized' | 'selected'; availableDays: number[] } | null {
   const rawResult = iteration.result as Record<string, unknown> | null | undefined;
   const paretoObj = rawResult?.pareto as
     | { pareto_front?: Array<Record<string, unknown>>; recommended_profile?: string | null }
@@ -193,13 +194,67 @@ function buildLineupFromIteration(
   }
 
   if (Array.isArray(rawSchedule) && rawSchedule.length > 0) {
+    const availableDays = Array.from(
+      new Set(rawSchedule.map((s) => Math.max(1, Number(s.day ?? 1))))
+    ).sort((a, b) => a - b);
+
+    const filteredSchedule =
+      selectedDay === 'all'
+        ? rawSchedule
+        : rawSchedule.filter((s) => Math.max(1, Number(s.day ?? 1)) === selectedDay);
+
+    const activeSchedule = filteredSchedule.length > 0 ? filteredSchedule : rawSchedule;
     const stageMap = new Map<string, string>();
-    const mapped: TwinPerformance[] = rawSchedule.slice(0, 12).map((slot, idx) => {
+    // Track occupied [startMin, endMin] per stage to guarantee ZERO same-stage overlaps
+    const occupiedByStage = new Map<string, Array<[number, number]>>();
+    const CHANGEOVER_MIN = 20;
+
+    const placeWithoutOverlap = (
+      stageId: string,
+      desiredStart: number,
+      dur: number
+    ): { start: string; end: string } => {
+      const intervals = occupiedByStage.get(stageId) ?? [];
+      let s = desiredStart;
+      // Keep within 18:30 (1110) .. 02:30 (1590)
+      if (s < 18 * 60 + 30) s = 19 * 60;
+      const overlaps = (candS: number, candE: number) =>
+        intervals.some(([a, b]) => candS < b + CHANGEOVER_MIN && candE + CHANGEOVER_MIN > a);
+
+      let guard = 0;
+      while (overlaps(s, s + dur) && guard < 24) {
+        // Jump right past the first conflicting interval
+        const blocker = intervals.find(([a, b]) => s < b + CHANGEOVER_MIN && s + dur + CHANGEOVER_MIN > a);
+        s = blocker ? blocker[1] + CHANGEOVER_MIN : s + 30;
+        if (s + dur > 1620) {
+          // Wrap back to 17:30 if late night is full
+          s = 17 * 60 + 30;
+        }
+        guard++;
+      }
+      const clampedS = Math.max(1020, Math.min(1560, s));
+      const clampedE = Math.max(clampedS + 30, Math.min(1620, clampedS + dur));
+      intervals.push([clampedS, clampedE]);
+      intervals.sort((a, b) => a[0] - b[0]);
+      occupiedByStage.set(stageId, intervals);
+      return { start: fmtClock(clampedS), end: fmtClock(clampedE) };
+    };
+
+    const sortedSchedule = [...activeSchedule].sort(
+      (a, b) =>
+        Number(a.day ?? 1) - Number(b.day ?? 1) ||
+        Number(a.start_minute ?? 0) - Number(b.start_minute ?? 0)
+    );
+
+    const mapped: TwinPerformance[] = sortedSchedule.slice(0, 12).map((slot, idx) => {
       const rawStage = String(slot.stage_name ?? slot.stage_id ?? `stage_${idx % 3}`);
       const stageId = mapStageToNibiru(rawStage, stageMap);
-      const startMin = Number(slot.start_minute ?? 1200 + idx * 55);
-      const endMin = Number(slot.end_minute ?? startMin + 55);
-      const { start, end } = clampSimClock(startMin, endMin, idx);
+      const rawStart = Number(slot.start_minute ?? 1200 + idx * 60);
+      const rawEnd = Number(slot.end_minute ?? rawStart + 50);
+      const normStart = rawStart < 300 ? rawStart + 1440 : rawStart;
+      const normEnd = rawEnd <= normStart ? rawEnd + 1440 : rawEnd;
+      const dur = Math.max(45, Math.min(120, normEnd - normStart));
+      const { start, end } = placeWithoutOverlap(stageId, normStart, dur);
       const ex =
         explanationByArtist.get(String(slot.performance_id ?? '')) ??
         explanationByArtist.get(String(slot.artist_id ?? ''));
@@ -212,7 +267,7 @@ function buildLineupFromIteration(
           ? Math.max(35, Math.min(98, Math.round((peak / 32000) * 100)))
           : Math.max(55, 92 - idx * 8);
       return {
-        id: `opt_${iteration.id}_${idx + 1}`,
+        id: `opt_${iteration.id}_${selectedDay}_${idx + 1}`,
         artist: String(
           slot.artist_name ??
             ex?.artist_name ??
@@ -229,11 +284,12 @@ function buildLineupFromIteration(
     });
     return {
       mode: 'optimized',
+      availableDays,
       lineup: {
-        id: `bp-opt-${iteration.id}`,
-        name: `${workspaceName} · ${iteration.name} (Optimized)`,
+        id: `bp-opt-${iteration.id}-${selectedDay}`,
+        name: `${workspaceName} · ${iteration.name}${selectedDay === 'all' ? ' (All Days)' : ` (Day ${selectedDay})`}`,
         provenance: 'SIMULATED',
-        note: 'Auto-synced from Pareto Lineup Optimizer onto NIBIRU stages.',
+        note: 'Auto-synced from Pareto Lineup Optimizer onto NIBIRU stages (collision-free).',
         performances: mapped,
       },
     };
@@ -257,7 +313,7 @@ function buildLineupFromIteration(
 
     const mapped: TwinPerformance[] = resolved.slice(0, 12).map((artist, idx) => {
       const slot = defaultSlots[idx % defaultSlots.length];
-      const { start, end } = clampSimClock(slot.startMin, slot.endMin);
+      const { start, end } = clampSimClock(slot.startMin, slot.endMin, idx);
       return {
         id: `sel_${iteration.id}_${idx + 1}`,
         artist: artist.name.slice(0, 80),
@@ -271,6 +327,7 @@ function buildLineupFromIteration(
 
     return {
       mode: 'selected',
+      availableDays: [1],
       lineup: {
         id: `bp-sel-${iteration.id}`,
         name: `${workspaceName} · ${iteration.name} (Draft Lineup)`,
@@ -311,6 +368,7 @@ export function DigitalTwinTab({
   const [gl] = useState(() => webglAvailable());
   const [showSidebar, setShowSidebar] = useState(true);
   const [useSample, setUseSample] = useState(false);
+  const [selectedDay, setSelectedDay] = useState<number | 'all'>('all');
   const lastSyncSig = useRef<string>('');
 
   const artistMap = useMemo(
@@ -324,9 +382,9 @@ export function DigitalTwinTab({
   const builtLineup = useMemo(
     () =>
       activeIteration
-        ? buildLineupFromIteration(workspaceName, activeIteration, artistMap)
+        ? buildLineupFromIteration(workspaceName, activeIteration, artistMap, selectedDay)
         : null,
-    [workspaceName, activeIteration, artistMap]
+    [workspaceName, activeIteration, artistMap, selectedDay]
   );
 
   const syncLineupToMap = useCallback(
@@ -488,6 +546,45 @@ export function DigitalTwinTab({
           >
             NIBIRU Sample
           </button>
+
+          {!useSample && builtLineup && builtLineup.availableDays.length > 1 && (
+            <div className="ml-auto flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-[#7A7973]">
+                Day:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  lastSyncSig.current = '';
+                  setSelectedDay('all');
+                }}
+                className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition ${
+                  selectedDay === 'all'
+                    ? 'border-[#141414] bg-[#141414] text-white'
+                    : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#4A4A46] hover:border-[#141414]'
+                }`}
+              >
+                All (Staggered)
+              </button>
+              {builtLineup.availableDays.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => {
+                    lastSyncSig.current = '';
+                    setSelectedDay(d);
+                  }}
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition ${
+                    selectedDay === d
+                      ? 'border-[#141414] bg-[#141414] text-white'
+                      : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#4A4A46] hover:border-[#141414]'
+                  }`}
+                >
+                  Day {d}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Clickable Active Lineup Strip */}

@@ -1066,6 +1066,11 @@ export function App() {
               lab={activeFestivalLab}
               onUpdateLab={handleUpdateFestivalLab}
               onGoToArtistResearch={() => setAdminTab('artist-research')}
+              onGoToDigitalTwin={
+                hasBeachPleasePremium('digital-twin')
+                  ? () => setAdminTab('digital-twin')
+                  : undefined
+              }
             />
           ) : effectiveTab === 'digital-twin' ? (
             <DigitalTwinTab

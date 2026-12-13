@@ -11,6 +11,13 @@ import {
   X,
   Copy,
   Pencil,
+  GitCompare,
+  ShieldAlert,
+  Lock,
+  Unlock,
+  LayoutList,
+  GanttChart,
+  Euro,
 } from 'lucide-react';
 import type { LineupIteration, WorkspaceArtistRef, WorkspaceFestivalLab } from '../types';
 import {
@@ -18,6 +25,15 @@ import {
   BP2025_DAY_LABELS,
   buildBeachPlease2025Iteration,
 } from '../data/beachPlease2025';
+import {
+  ClashDetectorBanner,
+  CompareIterationsPanel,
+  ExportButtons,
+  StressTestPanel,
+  TimetableGanttView,
+  fmtEur,
+  type EnrichedSlot,
+} from './LineupOptimizerExtras';
 import {
   addFestivalStage,
   deleteFestivalStage,
@@ -33,6 +49,7 @@ interface LineupOptimizerTabProps {
   lab: WorkspaceFestivalLab;
   onUpdateLab: (updater: (prev: WorkspaceFestivalLab) => WorkspaceFestivalLab) => void;
   onGoToArtistResearch: () => void;
+  onGoToDigitalTwin?: () => void;
 }
 
 interface ScheduledSlot {
@@ -77,6 +94,7 @@ export function LineupOptimizerTab({
   lab,
   onUpdateLab,
   onGoToArtistResearch,
+  onGoToDigitalTwin,
 }: LineupOptimizerTabProps) {
   const [festival, setFestival] = useState<FestivalConfig | null>(null);
   const [ticketsSold, setTicketsSold] = useState(40000);
@@ -87,6 +105,9 @@ export function LineupOptimizerTab({
   const [savingStageId, setSavingStageId] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState('');
   const [scheduleDayFilter, setScheduleDayFilter] = useState<number | 'all'>('all');
+  const [scheduleView, setScheduleView] = useState<'table' | 'gantt'>('table');
+  const [showCompare, setShowCompare] = useState(false);
+  const [showStressTest, setShowStressTest] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
 
@@ -353,11 +374,75 @@ export function LineupOptimizerTab({
 
       const allCandidateIds = Array.from(new Set([...ids, ...baselineArtistIds]));
 
+      // Build artist_costs & budget_limit for backend CostInputs
+      const artistCosts: Record<string, number> = {};
+      for (const aid of ids) {
+        const fee = activeIteration.artistCosts?.[aid];
+        if (typeof fee === 'number' && fee > 0) artistCosts[aid] = fee;
+      }
+      const budgetLimit =
+        typeof activeIteration.budgetLimit === 'number' && activeIteration.budgetLimit > 0
+          ? activeIteration.budgetLimit
+          : null;
+
+      // Build SchedulePlan when any artist has custom availableDays or pinnedSlots
+      const hasAvailability = ids.some((aid) => {
+        const days = activeIteration.availableDays?.[aid];
+        return Array.isArray(days) && days.length > 0 && days.length < activeIteration.days;
+      });
+      const pinnedEntries = ids
+        .map((aid) => {
+          const pin = activeIteration.pinnedSlots?.[aid];
+          if (!pin) return null;
+          return {
+            performance_id: aid,
+            stage_id: pin.stage_id,
+            day: Math.min(activeIteration.days, Math.max(1, pin.day)),
+            start_minute: Math.max(900, Math.min(1380, pin.start_minute)),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const plan =
+        hasAvailability || pinnedEntries.length > 0
+          ? {
+              day_count: Math.max(1, Math.min(7, activeIteration.days)),
+              operating_hours: Array.from(
+                { length: Math.max(1, Math.min(7, activeIteration.days)) },
+                (_, i) => ({ day: i + 1, start_minute: 900, end_minute: 1440 })
+              ),
+              performances: ids.map((aid) => {
+                const allowed = activeIteration.availableDays?.[aid];
+                const availability =
+                  Array.isArray(allowed) && allowed.length > 0
+                    ? allowed
+                        .filter((d) => d >= 1 && d <= activeIteration.days)
+                        .map((d) => ({ day: d, start_minute: 900, end_minute: 1440 }))
+                    : [];
+                return {
+                  id: aid,
+                  artist_id: aid,
+                  duration_minutes: 50,
+                  setup_minutes: 10,
+                  transition_minutes: 10,
+                  availability,
+                };
+              }),
+              fixed: pinnedEntries,
+            }
+          : undefined;
+
       const payload = {
         user_goal: activeIteration.userGoal.trim(),
-        priorities: { ...activeIteration.priorities, financial_performance: 0.0 },
+        priorities: {
+          ...activeIteration.priorities,
+          financial_performance: budgetLimit ? 0.25 : 0.0,
+        },
+        artist_costs: artistCosts,
+        budget_limit: budgetLimit,
         simulation: {
           lineup_index: 0,
+          ...(plan ? { plan } : {}),
           forecast: {
             market: {
               country: activeIteration.country,
@@ -461,6 +546,103 @@ export function LineupOptimizerTab({
     (festival?.stages ?? []).map((s) => [s.id, { name: s.name, cap: s.capacity.value ?? 0 }])
   );
 
+  // Enrich schedule slots for Clash Detector, Timetable Gantt, Stress Test, and Exports
+  const enrichedSlots: EnrichedSlot[] = schedule.map((slot, idx) => {
+    const ex =
+      explanationByArtist.get(slot.performance_id || '') ??
+      explanationByArtist.get(slot.artist_id);
+    const st = stageById.get(slot.stage_id);
+    const cap =
+      (st?.cap && st.cap > 0 ? st.cap : undefined) ??
+      slot.stage_capacity ??
+      (typeof ex?.stage_capacity === 'number' ? ex.stage_capacity : undefined) ??
+      0;
+    const peak =
+      slot.peak_crowd ??
+      (typeof ex?.peak_demand === 'number' ? ex.peak_demand : undefined) ??
+      (typeof ex?.peak_crowd === 'number' ? ex.peak_crowd : undefined) ??
+      slot.mean_crowd ??
+      (typeof ex?.expected_demand === 'number' ? ex.expected_demand : undefined) ??
+      (typeof ex?.mean_crowd === 'number' ? ex.mean_crowd : undefined) ??
+      0;
+    const pct = cap > 0 ? Math.round((peak / cap) * 100) : 0;
+    const rationale =
+      slot.rationale ||
+      (typeof ex?.explanation === 'string' ? ex.explanation : '') ||
+      (typeof ex?.rationale === 'string' ? ex.rationale : '') ||
+      (typeof ex?.reason === 'string' ? ex.reason : '') ||
+      'Optimized for stage capacity & crowd balance.';
+    const artistRef = artistMap.get(slot.artist_id);
+    const exGenres = Array.isArray(ex?.genres) ? (ex.genres as string[]) : [];
+    const genres = artistRef?.genres?.length ? artistRef.genres : exGenres;
+    const pin = activeIteration.pinnedSlots?.[slot.artist_id];
+    const pinned = Boolean(
+      pin &&
+        pin.day === slot.day &&
+        pin.stage_id === slot.stage_id &&
+        pin.start_minute === slot.start_minute
+    );
+    return {
+      index: idx,
+      artist_id: slot.artist_id,
+      artist_name: slot.artist_name || artistRef?.name || slot.artist_id,
+      stage_id: slot.stage_id,
+      stage_name: slot.stage_name || st?.name || slot.stage_id,
+      day: slot.day,
+      start_minute: slot.start_minute,
+      end_minute: slot.end_minute,
+      peak,
+      cap,
+      pct,
+      rationale,
+      genres,
+      fee: activeIteration.artistCosts?.[slot.artist_id] ?? 0,
+      pinned,
+    };
+  });
+
+  const totalBookingCost = activeIteration.artistIds.reduce(
+    (sum, id) => sum + (activeIteration.artistCosts?.[id] ?? 0),
+    0
+  );
+  const totalModeledFans = enrichedSlots.reduce((sum, s) => sum + s.peak, 0);
+  const costPerFan = totalModeledFans > 0 && totalBookingCost > 0 ? totalBookingCost / totalModeledFans : null;
+  const overBudget =
+    typeof activeIteration.budgetLimit === 'number' &&
+    activeIteration.budgetLimit > 0 &&
+    totalBookingCost > activeIteration.budgetLimit;
+
+  const togglePinSlot = (slot: EnrichedSlot) => {
+    updateActiveIteration((it) => {
+      const next = { ...(it.pinnedSlots ?? {}) };
+      if (slot.pinned) {
+        delete next[slot.artist_id];
+      } else {
+        next[slot.artist_id] = {
+          stage_id: slot.stage_id,
+          day: slot.day,
+          start_minute: slot.start_minute,
+        };
+      }
+      return { ...it, pinnedSlots: next };
+    });
+  };
+
+  const toggleArtistDay = (artistId: string, day: number) => {
+    updateActiveIteration((it) => {
+      const allDays = Array.from({ length: Math.max(1, it.days) }, (_, i) => i + 1);
+      const current = it.availableDays?.[artistId]?.length ? it.availableDays[artistId] : allDays;
+      let nextDays = current.includes(day)
+        ? current.filter((d) => d !== day)
+        : [...current, day].sort((a, b) => a - b);
+      if (nextDays.length === 0) nextDays = [day]; // keep at least 1 available day
+      return {
+        ...it,
+        availableDays: { ...(it.availableDays ?? {}), [artistId]: nextDays },
+      };
+    });
+  };
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -555,6 +737,20 @@ export function LineupOptimizerTab({
             <Copy className="h-3 w-3" />
             Duplicate
           </button>
+          {lab.iterations.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => setShowCompare((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                showCompare
+                  ? 'border-[#141414] bg-[#141414] text-white'
+                  : 'border-[#DFDED7] bg-white text-[#141414] hover:border-[#141414]'
+              }`}
+            >
+              <GitCompare className="h-3 w-3" />
+              Compare A vs B
+            </button>
+          )}
           <button
             type="button"
             onClick={handleLoadBP2025}
@@ -575,16 +771,71 @@ export function LineupOptimizerTab({
         </div>
       </div>
 
+      {/* Side-by-Side Iteration Comparison */}
+      {showCompare && lab.iterations.length >= 2 && (
+        <CompareIterationsPanel
+          iterations={lab.iterations}
+          activeId={activeIteration.id}
+          artistMap={artistMap}
+        />
+      )}
+
       {/* Lineup Picker + Festival Config */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Selected Artists for Active Iteration */}
         <div className="space-y-3 rounded-2xl border border-[#E7E6E0] bg-[#F6F5EF] p-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A4A46]">
               {activeIteration.name} — Lineup ({activeIteration.artistIds.length})
             </h3>
-            <span className="text-[11px] text-[#7A7973]">Minimum 2 artists</span>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#62625E]">
+                <Euro className="h-3 w-3" />
+                Budget:
+              </span>
+              <input
+                type="number"
+                min={0}
+                step={25000}
+                value={activeIteration.budgetLimit ?? ''}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  updateActiveIteration((it) => ({
+                    ...it,
+                    budgetLimit: val > 0 ? val : null,
+                  }));
+                }}
+                placeholder="No limit"
+                className="w-24 rounded-lg border border-[#DFDED7] bg-white px-2 py-0.5 font-mono text-[11px] text-[#141414] focus:border-[#141414] focus:outline-none"
+              />
+            </div>
           </div>
+
+          {(totalBookingCost > 0 || (activeIteration.budgetLimit ?? 0) > 0) && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[11px] ${
+                overBudget
+                  ? 'border-red-200 bg-red-50 text-red-900'
+                  : 'border-[#EAEAE4] bg-white text-[#4A4A46]'
+              }`}
+            >
+              <span>
+                Total Fees: <strong className="font-mono text-[#141414]">{fmtEur(totalBookingCost)}</strong>
+                {activeIteration.budgetLimit ? (
+                  <>
+                    {' '}
+                    / <span className="font-mono">{fmtEur(activeIteration.budgetLimit)}</span>
+                  </>
+                ) : null}
+              </span>
+              {costPerFan !== null && (
+                <span className="font-mono text-[#62625E]">
+                  €{costPerFan.toFixed(2)} / modeled fan
+                </span>
+              )}
+              {overBudget && <span className="font-semibold text-red-700">Over budget!</span>}
+            </div>
+          )}
 
           {activeIteration.artistIds.length === 0 ? (
             <p className="rounded-xl border border-dashed border-[#DFDED7] bg-white p-3 text-xs text-[#7A7973]">
@@ -592,29 +843,80 @@ export function LineupOptimizerTab({
               <strong>{workspaceName}</strong> researched artists below or research new ones.
             </p>
           ) : (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
               {activeIteration.artistIds.map((id) => {
                 const ref = artistMap.get(id);
+                const fee = activeIteration.artistCosts?.[id] ?? 0;
+                const allDays = Array.from({ length: Math.max(1, activeIteration.days) }, (_, i) => i + 1);
+                const allowed = activeIteration.availableDays?.[id]?.length
+                  ? activeIteration.availableDays[id]
+                  : allDays;
+                const isPinned = Boolean(activeIteration.pinnedSlots?.[id]);
                 return (
-                  <span
+                  <div
                     key={id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#141414] bg-[#141414] px-2.5 py-1 text-xs font-medium text-white"
+                    className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[#EAEAE4] bg-white px-2.5 py-1.5 text-xs"
                   >
-                    {ref?.name ?? id}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${ref?.name ?? id}`}
-                      onClick={() =>
-                        updateActiveIteration((it) => ({
-                          ...it,
-                          artistIds: it.artistIds.filter((x) => x !== id),
-                        }))
-                      }
-                      className="rounded hover:bg-white/20"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
+                    <div className="flex min-w-[110px] items-center gap-1.5 font-semibold text-[#141414]">
+                      {isPinned && <Lock className="h-3 w-3 text-[#62625E]" />}
+                      <span className="truncate">{ref?.name ?? id}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeIteration.days > 1 && (
+                        <div className="flex items-center gap-0.5" title="Available festival days">
+                          {allDays.map((d) => {
+                            const on = allowed.includes(d);
+                            return (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => toggleArtistDay(id, d)}
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                                  on
+                                    ? 'bg-[#141414] text-white'
+                                    : 'bg-[#F0EFE9] text-[#8A8983] hover:text-[#141414]'
+                                }`}
+                              >
+                                D{d}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-0.5">
+                        <span className="text-[10.5px] text-[#7A7973]">€</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={5000}
+                          value={fee || ''}
+                          placeholder="Fee"
+                          onChange={(e) => {
+                            const v = Math.max(0, Number(e.target.value) || 0);
+                            updateActiveIteration((it) => ({
+                              ...it,
+                              artistCosts: { ...(it.artistCosts ?? {}), [id]: v },
+                            }));
+                          }}
+                          className="w-20 rounded border border-[#DFDED7] bg-[#FAFAF7] px-1.5 py-0.5 font-mono text-[11px] text-[#141414] focus:border-[#141414] focus:bg-white focus:outline-none"
+                          aria-label={`Booking fee for ${ref?.name ?? id}`}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${ref?.name ?? id}`}
+                        onClick={() =>
+                          updateActiveIteration((it) => ({
+                            ...it,
+                            artistIds: it.artistIds.filter((x) => x !== id),
+                          }))
+                        }
+                        className="rounded p-0.5 text-[#8A8983] hover:text-red-700"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 );
               })}
             </div>
@@ -905,21 +1207,73 @@ export function LineupOptimizerTab({
       {result && (
         <div className="space-y-4 rounded-2xl border border-[#E7E6E0] bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAEAE4] pb-3">
-            <h3 className="text-base font-semibold text-[#141414]">
-              {activeIteration.name} — Optimized Schedule ({schedule.length} sets)
-            </h3>
-            {validation && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-                  validation.feasible
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-amber-200 bg-amber-50 text-amber-800'
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold text-[#141414]">
+                {activeIteration.name} — Optimized Schedule ({schedule.length} sets)
+              </h3>
+              {validation && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-semibold ${
+                    validation.feasible
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {validation.feasible ? 'Feasible Schedule' : 'Review Warnings'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Table vs Timetable Gantt Switcher */}
+              <div className="inline-flex rounded-lg border border-[#DFDED7] bg-[#FAFAF7] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setScheduleView('table')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
+                    scheduleView === 'table'
+                      ? 'bg-[#141414] text-white'
+                      : 'text-[#62625E] hover:text-[#141414]'
+                  }`}
+                >
+                  <LayoutList className="h-3.5 w-3.5" />
+                  Table
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleView('gantt')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
+                    scheduleView === 'gantt'
+                      ? 'bg-[#141414] text-white'
+                      : 'text-[#62625E] hover:text-[#141414]'
+                  }`}
+                >
+                  <GanttChart className="h-3.5 w-3.5" />
+                  Timetable
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowStressTest((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                  showStressTest
+                    ? 'border-[#141414] bg-[#141414] text-white'
+                    : 'border-[#DFDED7] bg-white text-[#141414] hover:border-[#141414]'
                 }`}
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {validation.feasible ? 'Feasible Schedule' : 'Review Warnings'}
-              </span>
-            )}
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Stress Test
+              </button>
+
+              <ExportButtons
+                workspaceName={workspaceName}
+                iterationName={activeIteration.name}
+                slots={enrichedSlots}
+                critique={critique}
+              />
+            </div>
           </div>
 
           {scores && (
@@ -940,6 +1294,12 @@ export function LineupOptimizerTab({
                   </div>
                 ))}
             </div>
+          )}
+
+          {enrichedSlots.length > 0 && <ClashDetectorBanner slots={enrichedSlots} />}
+
+          {showStressTest && enrichedSlots.length > 0 && (
+            <StressTestPanel slots={enrichedSlots} onGoToDigitalTwin={onGoToDigitalTwin} />
           )}
 
           {schedule.length > 0 && (
@@ -984,10 +1344,20 @@ export function LineupOptimizerTab({
                   })}
                 </div>
               )}
+
+              {scheduleView === 'gantt' ? (
+                <TimetableGanttView
+                  slots={enrichedSlots}
+                  dayFilter={scheduleDayFilter}
+                  iterationId={activeIteration.id}
+                  onTogglePin={togglePinSlot}
+                />
+              ) : (
               <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#EAEAE4] text-[11px] uppercase tracking-wider text-[#7A7973]">
+                    <th className="py-2 pr-2">Pin</th>
                     <th className="py-2 pr-3">Artist</th>
                     <th className="py-2 pr-3">Day &amp; Time</th>
                     <th className="py-2 pr-3">Stage</th>
@@ -998,34 +1368,37 @@ export function LineupOptimizerTab({
                 <tbody className="divide-y divide-[#EAEAE4]">
                   {schedule.map((slot, idx) => {
                     if (scheduleDayFilter !== 'all' && slot.day !== scheduleDayFilter) return null;
-                    const ex =
-                      explanationByArtist.get(slot.performance_id || '') ??
-                      explanationByArtist.get(slot.artist_id);
-                    const st = stageById.get(slot.stage_id);
-                    const cap =
-                      (st?.cap && st.cap > 0 ? st.cap : undefined) ??
-                      slot.stage_capacity ??
-                      (typeof ex?.stage_capacity === 'number' ? ex.stage_capacity : undefined) ??
-                      0;
-                    const peak =
-                      slot.peak_crowd ??
-                      (typeof ex?.peak_demand === 'number' ? ex.peak_demand : undefined) ??
-                      (typeof ex?.peak_crowd === 'number' ? ex.peak_crowd : undefined) ??
-                      slot.mean_crowd ??
-                      (typeof ex?.expected_demand === 'number' ? ex.expected_demand : undefined) ??
-                      (typeof ex?.mean_crowd === 'number' ? ex.mean_crowd : undefined) ??
-                      0;
-                    const pct = cap > 0 ? Math.round((peak / cap) * 100) : 0;
-                    const rationale =
-                      slot.rationale ||
-                      (typeof ex?.explanation === 'string' ? ex.explanation : '') ||
-                      (typeof ex?.rationale === 'string' ? ex.rationale : '') ||
-                      (typeof ex?.reason === 'string' ? ex.reason : '') ||
-                      'Optimized for stage capacity & crowd balance.';
+                    const enriched = enrichedSlots[idx];
+                    const cap = enriched.cap;
+                    const peak = enriched.peak;
+                    const pct = enriched.pct;
+                    const rationale = enriched.rationale;
                     return (
                       <tr key={idx}>
+                        <td className="py-2.5 pr-2">
+                          <button
+                            type="button"
+                            onClick={() => togglePinSlot(enriched)}
+                            title={
+                              enriched.pinned
+                                ? 'Unpin slot (optimizer may move)'
+                                : 'Pin/Lock slot (keep fixed during optimization)'
+                            }
+                            className={`rounded-md border p-1 transition ${
+                              enriched.pinned
+                                ? 'border-[#141414] bg-[#141414] text-white'
+                                : 'border-[#DFDED7] bg-[#FAFAF7] text-[#8A8983] hover:border-[#141414] hover:text-[#141414]'
+                            }`}
+                          >
+                            {enriched.pinned ? (
+                              <Lock className="h-3 w-3" />
+                            ) : (
+                              <Unlock className="h-3 w-3" />
+                            )}
+                          </button>
+                        </td>
                         <td className="py-2.5 pr-3 font-semibold text-[#141414]">
-                          {slot.artist_name || artistMap.get(slot.artist_id)?.name || slot.artist_id}
+                          {enriched.artist_name}
                         </td>
                         <td className="py-2.5 pr-3">
                           <div className="flex flex-wrap items-center gap-1">
@@ -1090,7 +1463,7 @@ export function LineupOptimizerTab({
                             </select>
                           ) : (
                             <span className="text-[#141414]">
-                              {slot.stage_name || st?.name || slot.stage_id}
+                              {enriched.stage_name}
                             </span>
                           )}
                         </td>
@@ -1114,6 +1487,7 @@ export function LineupOptimizerTab({
                 </tbody>
               </table>
             </div>
+              )}
             </div>
           )}
 

@@ -120,6 +120,10 @@ export interface LineupIteration {
   country: string;
   artistIds: string[];
   userGoal: string;
+  budgetLimit?: number | null;
+  artistCosts?: Record<string, number>;
+  availableDays?: Record<string, number[]>;
+  pinnedSlots?: Record<string, { stage_id: string; day: number; start_minute: number }>;
   priorities: {
     audience_satisfaction: number;
     audience_distribution: number;

@@ -42,6 +42,11 @@ import { CATEGORY_LABEL, relStep } from '../digital-twin/lib/simUtils';
 import type { Lineup, Performance as TwinPerformance } from '../digital-twin/lib/types';
 import { SAMPLE_LINEUP, useStore } from '../digital-twin/state/store';
 import type { LineupIteration, WorkspaceArtistRef, WorkspaceFestivalLab } from '../types';
+import {
+  BEACH_PLEASE_2025_ARTISTS,
+  BP2025_DAY_LABELS,
+  buildBeachPlease2025Iteration,
+} from '../data/beachPlease2025';
 
 const NibiruScene = lazy(() => import('../digital-twin/components/NibiruScene'));
 
@@ -159,7 +164,7 @@ function clampSimClock(startMin: number, endMin: number, slotIndex = 0): { start
 function mapStageToNibiru(rawStage: string, stageMap: Map<string, string>): string {
   const norm = rawStage.toLowerCase();
   if (norm.includes('main') || norm.includes('arena')) return 'arena';
-  if (norm.includes('2') || norm.includes('center')) return 'center_stage';
+  if (norm.includes('essence') || norm.includes('2') || norm.includes('center')) return 'center_stage';
   if (norm.includes('3') || norm.includes('piat') || norm.includes('piaț')) return 'piateta';
   if (!stageMap.has(rawStage)) {
     stageMap.set(rawStage, NIBIRU_STAGES[stageMap.size % NIBIRU_STAGES.length]);
@@ -246,7 +251,7 @@ function buildLineupFromIteration(
         Number(a.start_minute ?? 0) - Number(b.start_minute ?? 0)
     );
 
-    const mapped: TwinPerformance[] = sortedSchedule.slice(0, 12).map((slot, idx) => {
+    const mapped: TwinPerformance[] = sortedSchedule.slice(0, 30).map((slot, idx) => {
       const rawStage = String(slot.stage_name ?? slot.stage_id ?? `stage_${idx % 3}`);
       const stageId = mapStageToNibiru(rawStage, stageMap);
       const rawStart = Number(slot.start_minute ?? 1200 + idx * 60);
@@ -368,16 +373,23 @@ export function DigitalTwinTab({
   const [gl] = useState(() => webglAvailable());
   const [showSidebar, setShowSidebar] = useState(true);
   const [useSample, setUseSample] = useState(false);
+  const [useBP2025, setUseBP2025] = useState(false);
   const [selectedDay, setSelectedDay] = useState<number>(1);
   const lastSyncSig = useRef<string>('');
 
-  const artistMap = useMemo(
-    () => new Map<string, WorkspaceArtistRef>(lab.researchedArtists.map((a) => [a.id, a])),
-    [lab.researchedArtists]
-  );
+  const bp2025Iteration = useMemo(() => buildBeachPlease2025Iteration(), []);
 
-  const activeIteration =
-    lab.iterations.find((it) => it.id === lab.activeIterationId) ?? lab.iterations[0];
+  const artistMap = useMemo(() => {
+    const map = new Map<string, WorkspaceArtistRef>(lab.researchedArtists.map((a) => [a.id, a]));
+    for (const a of BEACH_PLEASE_2025_ARTISTS) {
+      if (!map.has(a.id)) map.set(a.id, a);
+    }
+    return map;
+  }, [lab.researchedArtists]);
+
+  const activeIteration = useBP2025
+    ? bp2025Iteration
+    : lab.iterations.find((it) => it.id === lab.activeIterationId) ?? lab.iterations[0];
 
   const builtLineup = useMemo(
     () =>
@@ -505,7 +517,7 @@ export function DigitalTwinTab({
             Lineup Source:
           </span>
           {lab.iterations.map((it) => {
-            const active = !useSample && it.id === activeIteration?.id;
+            const active = !useSample && !useBP2025 && it.id === activeIteration?.id;
             const hasOpt = Boolean(it.result);
             return (
               <button
@@ -513,6 +525,7 @@ export function DigitalTwinTab({
                 type="button"
                 onClick={() => {
                   setUseSample(false);
+                  setUseBP2025(false);
                   lastSyncSig.current = '';
                   onSelectIteration?.(it.id);
                 }}
@@ -543,7 +556,31 @@ export function DigitalTwinTab({
           <button
             type="button"
             onClick={() => {
+              setUseSample(false);
+              setUseBP2025(true);
+              setSelectedDay(4); // Default to Sat Jul 12 (A$AP Rocky · Lil Baby) peak night
+              lastSyncSig.current = '';
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition ${
+              useBP2025
+                ? 'border-[#141414] bg-[#141414] text-white'
+                : 'border-[#DFDED7] bg-[#F6F5EF] text-[#141414] hover:border-[#141414]'
+            }`}
+          >
+            <span>Beach, Please! 2025</span>
+            <span
+              className={`rounded px-1 font-mono text-[10px] ${
+                useBP2025 ? 'bg-white/20 text-white' : 'bg-[#EAEAE4] text-[#52524E]'
+              }`}
+            >
+              5d
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setUseSample(true);
+              setUseBP2025(false);
               syncLineupToMap(null, true);
             }}
             className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1 text-xs font-medium transition ${
@@ -568,13 +605,22 @@ export function DigitalTwinTab({
                     lastSyncSig.current = '';
                     setSelectedDay(d);
                   }}
+                  title={
+                    (useBP2025 || activeIteration?.id === 'iter-bp-2025-archive') &&
+                    BP2025_DAY_LABELS[d]
+                      ? BP2025_DAY_LABELS[d]
+                      : `Day ${d}`
+                  }
                   className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-semibold transition ${
                     selectedDay === d
                       ? 'border-[#141414] bg-[#141414] text-white'
                       : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#4A4A46] hover:border-[#141414]'
                   }`}
                 >
-                  Day {d}
+                  {(useBP2025 || activeIteration?.id === 'iter-bp-2025-archive') &&
+                  BP2025_DAY_LABELS[d]
+                    ? BP2025_DAY_LABELS[d].split(' (')[0]
+                    : `Day ${d}`}
                 </button>
               ))}
             </div>

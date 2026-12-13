@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import type { LineupIteration, WorkspaceArtistRef, WorkspaceFestivalLab } from '../types';
 import {
+  BEACH_PLEASE_2025_ARTISTS,
+  BP2025_DAY_LABELS,
+  buildBeachPlease2025Iteration,
+} from '../data/beachPlease2025';
+import {
   addFestivalStage,
   deleteFestivalStage,
   fetchFestivalConfig,
@@ -81,6 +86,7 @@ export function LineupOptimizerTab({
   const [stageDrafts, setStageDrafts] = useState<Record<string, { name: string; cap: number }>>({});
   const [savingStageId, setSavingStageId] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState('');
+  const [scheduleDayFilter, setScheduleDayFilter] = useState<number | 'all'>('all');
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
 
@@ -116,6 +122,29 @@ export function LineupOptimizerTab({
       })
       .catch(() => {});
   }, []);
+
+  const handleLoadBP2025 = () => {
+    const bpIter = buildBeachPlease2025Iteration();
+    onUpdateLab((prev) => {
+      const mergedArtists = [...prev.researchedArtists];
+      const existingIds = new Set(mergedArtists.map((a) => a.id));
+      for (const a of BEACH_PLEASE_2025_ARTISTS) {
+        if (!existingIds.has(a.id)) mergedArtists.push(a);
+      }
+      const hasArchive = prev.iterations.some((it) => it.id === bpIter.id);
+      const nextIterations = hasArchive
+        ? prev.iterations.map((it) => (it.id === bpIter.id ? bpIter : it))
+        : [...prev.iterations, bpIter];
+      return {
+        ...prev,
+        researchedArtists: mergedArtists,
+        iterations: nextIterations,
+        activeIterationId: bpIter.id,
+      };
+    });
+    setScheduleDayFilter(1);
+    flashSaved('Loaded Beach, Please! 2025 (5 days · 55 sets).');
+  };
 
   const handleNewIteration = () => {
     const nextNum = lab.iterations.length + 1;
@@ -528,6 +557,15 @@ export function LineupOptimizerTab({
           </button>
           <button
             type="button"
+            onClick={handleLoadBP2025}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#141414] bg-[#F6F5EF] px-2.5 py-1.5 text-xs font-semibold text-[#141414] hover:bg-[#141414] hover:text-white"
+            title="Load full Beach, Please! 2025 (July 9–13) 5-day festival schedule"
+          >
+            <Sparkles className="h-3 w-3" />
+            Load BP 2025 (5 Days)
+          </button>
+          <button
+            type="button"
             onClick={handleNewIteration}
             className="inline-flex items-center gap-1 rounded-lg bg-[#141414] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#2A2A2A]"
           >
@@ -905,7 +943,48 @@ export function LineupOptimizerTab({
           )}
 
           {schedule.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="space-y-3">
+              {activeIteration.days > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-[#7A7973]">
+                    Filter Day:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleDayFilter('all')}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                      scheduleDayFilter === 'all'
+                        ? 'border-[#141414] bg-[#141414] text-white'
+                        : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#4A4A46] hover:border-[#141414]'
+                    }`}
+                  >
+                    All ({schedule.length})
+                  </button>
+                  {Array.from({ length: activeIteration.days }, (_, i) => i + 1).map((d) => {
+                    const count = schedule.filter((s) => s.day === d).length;
+                    if (count === 0) return null;
+                    const label =
+                      activeIteration.id === 'iter-bp-2025-archive' && BP2025_DAY_LABELS[d]
+                        ? BP2025_DAY_LABELS[d]
+                        : `Day ${d}`;
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setScheduleDayFilter(d)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                          scheduleDayFilter === d
+                            ? 'border-[#141414] bg-[#141414] text-white'
+                            : 'border-[#E7E6E0] bg-[#FAFAF7] text-[#4A4A46] hover:border-[#141414]'
+                        }`}
+                      >
+                        {label} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#EAEAE4] text-[11px] uppercase tracking-wider text-[#7A7973]">
@@ -918,6 +997,7 @@ export function LineupOptimizerTab({
                 </thead>
                 <tbody className="divide-y divide-[#EAEAE4]">
                   {schedule.map((slot, idx) => {
+                    if (scheduleDayFilter !== 'all' && slot.day !== scheduleDayFilter) return null;
                     const ex =
                       explanationByArtist.get(slot.performance_id || '') ??
                       explanationByArtist.get(slot.artist_id);
@@ -1033,6 +1113,7 @@ export function LineupOptimizerTab({
                   })}
                 </tbody>
               </table>
+            </div>
             </div>
           )}
 

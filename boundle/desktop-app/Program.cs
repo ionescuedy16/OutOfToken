@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -12,9 +13,32 @@ namespace BoundleDesktop
 {
     internal static class Program
     {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        private static void EnableHighDpi()
+        {
+            try
+            {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+                if (!SetProcessDpiAwarenessContext(new IntPtr(-4)))
+                {
+                    SetProcessDPIAware();
+                }
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
+
         [STAThread]
         private static void Main()
         {
+            EnableHighDpi();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
@@ -163,6 +187,31 @@ namespace BoundleDesktop
 
         private string FindProjectRoot()
         {
+            string envDir = Environment.GetEnvironmentVariable("BOUNDLE_WORKSPACE_DIR");
+            if (!string.IsNullOrWhiteSpace(envDir) &&
+                File.Exists(Path.Combine(envDir.Trim(), "package.json")))
+            {
+                return envDir.Trim();
+            }
+
+            string pathHintFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "workspace.path");
+            if (File.Exists(pathHintFile))
+            {
+                try
+                {
+                    string hinted = File.ReadAllText(pathHintFile).Trim();
+                    if (!string.IsNullOrWhiteSpace(hinted) &&
+                        File.Exists(Path.Combine(hinted, "package.json")))
+                    {
+                        return hinted;
+                    }
+                }
+                catch
+                {
+                    // Ignore hint file errors
+                }
+            }
+
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             for (int i = 0; i < 6 && !string.IsNullOrEmpty(dir); i++)
             {

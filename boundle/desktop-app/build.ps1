@@ -27,25 +27,26 @@ foreach ($dll in @(
 # Copy app config
 Copy-Item (Join-Path $scriptDir "Boundle.exe.config") -Destination (Join-Path $outDir "Boundle.exe.config") -Force
 
-# Generate Boundle.ico from public/boundle-logo.png (64x64 square icon on #F6F5EF rounded badge)
+# Generate crisp 256x256 Boundle.ico from public/boundle-logo.png for High-DPI (2.5K/4K) screens
 $logoPng = Join-Path $rootDir "public\boundle-logo.png"
 $icoPath = Join-Path $outDir "Boundle.ico"
 if (Test-Path $logoPng) {
   Add-Type -AssemblyName System.Drawing
   $src = [System.Drawing.Image]::FromFile($logoPng)
-  $bmp = New-Object System.Drawing.Bitmap 64, 64
+  $bmp = New-Object System.Drawing.Bitmap 256, 256
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
   $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
   $g.Clear([System.Drawing.Color]::FromArgb(246, 245, 239))
-  $ratio = [Math]::Min(54.0 / $src.Width, 54.0 / $src.Height)
+  $ratio = [Math]::Min(220.0 / $src.Width, 220.0 / $src.Height)
   $w = [int]($src.Width * $ratio)
   $h = [int]($src.Height * $ratio)
-  $g.DrawImage($src, [int]((64 - $w) / 2), [int]((64 - $h) / 2), $w, $h)
+  $g.DrawImage($src, [int]((256 - $w) / 2), [int]((256 - $h) / 2), $w, $h)
   $g.Dispose()
   $src.Dispose()
 
-  # Write single-frame PNG-encoded ICO
+  # Write single-frame 256x256 PNG-encoded ICO (width/height = 0 means 256 in ICO spec)
   $ms = New-Object System.IO.MemoryStream
   $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
   $pngBytes = $ms.ToArray()
@@ -57,8 +58,8 @@ if (Test-Path $logoPng) {
   $bw.Write([UInt16]0)        # reserved
   $bw.Write([UInt16]1)        # ICO type
   $bw.Write([UInt16]1)        # 1 image
-  $bw.Write([byte]64)         # width
-  $bw.Write([byte]64)         # height
+  $bw.Write([byte]0)          # width (0 = 256px)
+  $bw.Write([byte]0)          # height (0 = 256px)
   $bw.Write([byte]0)          # colors
   $bw.Write([byte]0)          # reserved
   $bw.Write([UInt16]1)        # planes
@@ -73,6 +74,7 @@ if (Test-Path $logoPng) {
 $exePath = Join-Path $outDir "Boundle.exe"
 $wvCore = Join-Path $outDir "Microsoft.Web.WebView2.Core.dll"
 $wvWinForms = Join-Path $outDir "Microsoft.Web.WebView2.WinForms.dll"
+$manifestPath = Join-Path $scriptDir "app.manifest"
 
 $args = @(
   "/nologo",
@@ -89,6 +91,9 @@ $args = @(
 )
 if (Test-Path $icoPath) {
   $args += "/win32icon:$icoPath"
+}
+if (Test-Path $manifestPath) {
+  $args += "/win32manifest:$manifestPath"
 }
 
 & $csc @args

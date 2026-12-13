@@ -87,21 +87,23 @@ void main() {
   vec3 col = mix(daySky, nightSky, uNight);
   col = mix(col, duskSky, dusk * 0.65);
 
-  // Sun disc + atmospheric Mie halo
-  float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-  float sunGlow = pow(sunAmt, 10.0) * 0.28 + pow(sunAmt, 96.0) * 0.55;
-  float sunDisc = smoothstep(0.9985, 0.9994, sunAmt);
-  vec3 sunColor = mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.62, 0.36), dusk);
-  col += sunColor * (sunGlow + sunDisc * 1.4) * (1.0 - uNight * 0.92);
+  // Iconic Minecraft SQUARE glowing Sun + warm BSL Mie atmospheric halo
+  vec3 sDir = normalize(uSunDir);
+  vec3 sRight = normalize(cross(vec3(0.0, 1.0, 0.0), sDir));
+  vec3 sUp = cross(sDir, sRight);
+  float sunAmt = max(dot(dir, sDir), 0.0);
+  vec2 sunLocal = vec2(dot(dir, sRight), dot(dir, sUp)) / max(0.05, sunAmt);
+  float sqDist = max(abs(sunLocal.x), abs(sunLocal.y));
+  float sunDisc = (1.0 - smoothstep(0.052, 0.058, sqDist)) * step(0.1, sunAmt);
+  float sunGlow = pow(sunAmt, 7.0) * 0.38 + pow(sunAmt, 42.0) * 0.55;
+  vec3 sunColor = mix(vec3(1.0, 0.95, 0.78), vec3(1.0, 0.58, 0.28), dusk);
+  col += sunColor * (sunGlow + sunDisc * 1.9) * (1.0 - uNight * 0.92);
 
-  // Soft procedural coastal clouds
-  if (dir.y > 0.04) {
-    vec2 uv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.008, uTime * 0.004);
-    float c = fbm(uv);
-    float cloudMask = smoothstep(0.50, 0.78, c) * smoothstep(0.04, 0.22, dir.y) * (1.0 - smoothstep(0.65, 0.95, dir.y) * 0.45);
-    vec3 cloudDay = mix(vec3(1.0, 0.99, 0.97), vec3(1.0, 0.76, 0.64), dusk * 0.7);
-    vec3 cloudNight = vec3(0.14, 0.16, 0.28);
-    col = mix(col, mix(cloudDay, cloudNight, uNight), cloudMask * (0.48 - uNight * 0.25));
+  // Subtle square Minecraft moon & pixel stars at night
+  if (uNight > 0.25 && dir.y > 0.02) {
+    vec2 starCell = floor(dir.xz / (dir.y + 0.15) * 45.0);
+    float star = step(0.992, hash(starCell)) * uNight;
+    col += vec3(0.85, 0.92, 1.0) * star * 0.9;
   }
 
   gl_FragColor = vec4(col, 1.0);

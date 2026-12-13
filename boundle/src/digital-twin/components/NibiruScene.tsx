@@ -48,12 +48,12 @@ function Clock() {
   return null;
 }
 
-/** Cinematic coastal color-grading, subtle bloom & soft architectural vignette shader pass. */
+/** Minecraft BSL / Complementary Shaders-inspired golden bloom, vibrance & ACES tone mapping. */
 function CinematicPostFX() {
   const bloomRef = useRef<{ intensity: number } | null>(null);
   useFrame(() => {
     if (bloomRef.current) {
-      bloomRef.current.intensity = 0.22 + sharedUniforms.uNight.value * 0.85;
+      bloomRef.current.intensity = 0.38 + sharedUniforms.uNight.value * 0.9;
     }
   });
   return (
@@ -61,14 +61,14 @@ function CinematicPostFX() {
       <Bloom
         ref={bloomRef as never}
         mipmapBlur
-        luminanceThreshold={0.82}
-        luminanceSmoothing={0.25}
-        intensity={0.25}
-        radius={0.62}
+        luminanceThreshold={0.72}
+        luminanceSmoothing={0.28}
+        intensity={0.38}
+        radius={0.72}
       />
-      <BrightnessContrast brightness={0.02} contrast={0.08} />
-      <HueSaturation hue={0} saturation={0.1} />
-      <Vignette eskil={false} offset={0.22} darkness={0.32} />
+      <BrightnessContrast brightness={0.03} contrast={0.12} />
+      <HueSaturation hue={0} saturation={0.22} />
+      <Vignette eskil={false} offset={0.24} darkness={0.28} />
       <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
     </EffectComposer>
   );

@@ -14,16 +14,19 @@ export const AGENT_VISUAL_SCALE = 1.22; // sleek human-proportioned agents with 
 
 function personGeometry(detail: number) {
   if (detail <= 0) {
-    const g = new THREE.ConeGeometry(0.35, 1.7, 4);
-    g.translate(0, 0.85, 0);
+    const g = new THREE.BoxGeometry(0.55, 1.75, 0.38);
+    g.translate(0, 0.875, 0);
     return g;
   }
-  const body = new THREE.CapsuleGeometry(0.22, 0.85, 2, detail >= 2 ? 6 : 4);
-  body.translate(0, 0.65, 0);
-  const head = new THREE.SphereGeometry(0.17, detail >= 2 ? 8 : 5, detail >= 2 ? 6 : 4);
-  head.translate(0, 1.5, 0);
-  const g = mergeGeometries([body.toNonIndexed(), head.toNonIndexed()]);
-  body.dispose(); head.dispose();
+  // Minecraft Steve/Alex blocky voxel character: legs + torso + cube head
+  const legs = new THREE.BoxGeometry(0.46, 0.7, 0.26);
+  legs.translate(0, 0.35, 0);
+  const torso = new THREE.BoxGeometry(0.54, 0.68, 0.3);
+  torso.translate(0, 1.04, 0);
+  const head = new THREE.BoxGeometry(0.44, 0.44, 0.44);
+  head.translate(0, 1.62, 0);
+  const g = mergeGeometries([legs.toNonIndexed(), torso.toNonIndexed(), head.toNonIndexed()]);
+  legs.dispose(); torso.dispose(); head.dispose();
   return g;
 }
 
@@ -48,7 +51,7 @@ export function CrowdAgents({ count, detail }: { count: number; detail: number }
 
   const geoNear = useMemo(() => personGeometry(detail), [detail]);
   const geoFar = useMemo(() => personGeometry(0), []);
-  const material = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.0, emissive: '#000000' }), []);
+  const material = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.0, flatShading: true, emissive: '#000000' }), []);
   useEffect(() => () => { geoNear.dispose(); geoFar.dispose(); material.dispose(); }, [geoNear, geoFar, material]);
 
   const simKey = useMemo(() => (sim ? `${sim.layoutId}|${sim.params.seed}|${sim.params.population}|${sim.computeMs ?? 0}|${sim.summary.totalZoneMoves}|${count}` : ''), [sim, count]);

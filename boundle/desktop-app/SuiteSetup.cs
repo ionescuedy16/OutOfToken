@@ -289,6 +289,24 @@ namespace BoundleSuiteSetup
                         new UTF8Encoding(false));
                 }
 
+                // Pre-configure CanvasGate Studio to automatically open the unified workflows vault on first launch (ZERO manual import!)
+                if (opts.InstallWorkflows && Directory.Exists(workflowsDir))
+                {
+                    report(91, "Se pre-încarcă toate workflow-urile direct în CanvasGate Studio...");
+                    try
+                    {
+                        string cgAppData = Path.Combine(
+                            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                            "CanvasGateStudio");
+                        Directory.CreateDirectory(cgAppData);
+                        File.WriteAllText(
+                            Path.Combine(cgAppData, "vault.txt"),
+                            workflowsDir,
+                            new UTF8Encoding(false));
+                    }
+                    catch { }
+                }
+
                 report(92, "Se generează launcher-ul și uninstaller-ul...");
                 WriteSuiteLauncher(installDir, boundleExe, boundleAppDir, cgDir);
                 string uninstallBat = Path.Combine(installDir, "Uninstall.bat");

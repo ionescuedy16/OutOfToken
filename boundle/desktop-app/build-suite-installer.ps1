@@ -65,17 +65,17 @@ Copy-CleanTree `
   -ExcludeDirs @("__pycache__") `
   -ExcludeFiles @("Uninstall.exe")
 
-# 5. All Existing .canvas Workflows Vault Hub (Boundle workflows + CanvasGate Studio examples/benchmarks)
-Write-Output "=== [4/5] Staging All Existing .canvas Workflows ==="
+# 5. Unified Self-Contained CanvasGate Vault (ALL Boundle workflows + input/idea.md + context/ + Examples/ at root of workflows/)
+Write-Output "=== [4/5] Staging Unified CanvasGate Workflows Vault (Zero-Import Ready) ==="
 Copy-CleanTree `
   -Source (Join-Path $boundleDir "canvasgate-bundleforge") `
-  -Destination (Join-Path $stageDir "workflows\boundle-workflows") `
+  -Destination (Join-Path $stageDir "workflows") `
   -ExcludeDirs @(".canvasgate", "__pycache__")
 
 if (Test-Path $cgExamplesSrc) {
   Copy-CleanTree `
     -Source $cgExamplesSrc `
-    -Destination (Join-Path $stageDir "workflows\canvasgate-examples") `
+    -Destination (Join-Path $stageDir "workflows\Examples") `
     -ExcludeDirs @(".canvasgate", "Runs", "__pycache__")
 }
 

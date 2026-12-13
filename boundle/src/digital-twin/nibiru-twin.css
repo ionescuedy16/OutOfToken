@@ -335,11 +335,11 @@
 .nibiru-twin-root .left {
   overflow-y: auto;
   border-right: 1px solid var(--line);
-  background: var(--panel);
-  padding: 10px;
+  background: #fafaf7;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .nibiru-twin-root .right {
@@ -446,36 +446,22 @@
 }
 
 .nibiru-twin-root .metric {
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 7px 8px;
+  background: #ffffff;
+  border: 1px solid #e7e6e0;
+  border-radius: 12px;
+  padding: 9px 10px;
   position: relative;
   overflow: hidden;
 }
 
-.nibiru-twin-root .metric::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 3px;
-  background: var(--purple);
+.nibiru-twin-root .metric.tone-2 {
+  border-color: #fde68a;
+  background: #fffdf5;
 }
 
-.nibiru-twin-root .metric.tone-0::before {
-  background: var(--ok);
-}
-
-.nibiru-twin-root .metric.tone-1::before {
-  background: #eab308;
-}
-
-.nibiru-twin-root .metric.tone-2::before {
-  background: #f97316;
-}
-
-.nibiru-twin-root .metric.tone-3::before {
-  background: var(--bad);
+.nibiru-twin-root .metric.tone-3 {
+  border-color: #fecaca;
+  background: #fef7f7;
 }
 
 .nibiru-twin-root .mlabel {
@@ -504,13 +490,13 @@
 }
 
 .nibiru-twin-root .demand-list {
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 8px;
+  background: #ffffff;
+  border: 1px solid #e7e6e0;
+  border-radius: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .nibiru-twin-root .demand-row {

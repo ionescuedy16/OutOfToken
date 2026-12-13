@@ -66,7 +66,7 @@ class SimParams:
         for k, v in (d or {}).items():
             if hasattr(p, k) and v is not None:
                 setattr(p, k, v)
-        p.population = int(max(100, min(200_000, p.population)))
+        p.population = int(max(100, min(300_000, p.population)))
         p.seed = int(p.seed) & 0x7FFFFFFF
         return p
 
@@ -174,9 +174,15 @@ def simulate(venue: Venue, lineup: dict, params: SimParams) -> dict:
     t_axis = np.arange(steps)
     abs_axis = start_abs + t_axis
     dens = np.exp(-0.5 * ((abs_axis - (20 * 60 + 15)) / 75.0) ** 2)
+    early_pull = 0.0
     for p in perfs:
-        w = 0.35 * p["pop"] ** 2 * paid_f[p["z"]]
-        dens += w * np.exp(-0.5 * ((t_axis - (p["s"] - 50)) / 35.0) ** 2)
+        w = 0.55 * p["pop"] ** 2 * paid_f[p["z"]]
+        if p["s"] < 150:
+            # Early evening shows draw fans immediately after gates open
+            dens += (w * 1.8) * np.exp(-0.5 * ((t_axis - max(0, p["s"] - 10)) / 30.0) ** 2)
+            early_pull = max(early_pull, p["pop"] * paid_f[p["z"]])
+        else:
+            dens += w * np.exp(-0.5 * ((t_axis - (p["s"] - 45)) / 35.0) ** 2)
     dens[t_axis > steps - 90] = 0.0
     cum = np.round(N * np.cumsum(dens) / dens.sum()).astype(np.int64)
     arrivals = np.diff(np.concatenate([[0], cum]))
@@ -185,6 +191,29 @@ def simulate(venue: Venue, lineup: dict, params: SimParams) -> dict:
     occ = np.zeros(Z, dtype=np.int64)
     not_arrived = N
     departed = 0
+    # If a show is live right at gates-open (t <= 20), pre-seat early-bird fans already inside
+    if early_pull > 0.1:
+        pre_inside = int(min(not_arrived, round(N * min(0.28, 0.14 + 0.18 * early_pull))))
+        if pre_inside > 0:
+            early_stages = [p for p in perfs if p["s"] <= 30]
+            if early_stages:
+                stage_share = int(round(pre_inside * 0.65))
+                weights = np.array([max(0.1, p["pop"]) for p in early_stages], dtype=float)
+                weights /= weights.sum()
+                for p, cnt in zip(early_stages, rng.multinomial(stage_share, weights)):
+                    occ[p["z"]] += int(cnt)
+                rem = pre_inside - stage_share
+            else:
+                rem = pre_inside
+            if rem > 0:
+                split = rng.multinomial(rem, ew)
+                for xi, cnt in zip(venue.exits, split):
+                    occ[xi] += int(cnt)
+            not_arrived -= pre_inside
+            # Re-normalize remaining arrivals so exact population conservation holds
+            if arrivals.sum() > 0:
+                cum_rem = np.round(not_arrived * np.cumsum(dens) / dens.sum()).astype(np.int64)
+                arrivals = np.diff(np.concatenate([[0], cum_rem]))
     travel = venue.travel  # Z x D
     kmax = len(venue.step_edges)
     masks = [(travel == k) for k in range(kmax + 1)]

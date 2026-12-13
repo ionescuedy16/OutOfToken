@@ -96,7 +96,7 @@ export const useStore = create<State>((set, get) => ({
   layoutDirty: false,
   lineup: JSON.parse(JSON.stringify(SAMPLE_LINEUP)),
   lineupDirty: false,
-  params: { population: 15000, seed: 42, densityThresholds: [1.0, 2.0, 3.5], utilizationThresholds: [0.5, 0.75, 0.9] },
+  params: { population: 120000, seed: 42, densityThresholds: [1.0, 2.0, 3.5], utilizationThresholds: [0.5, 0.75, 0.9] },
   sim: null,
   simSource: 'loading',
   simError: null,

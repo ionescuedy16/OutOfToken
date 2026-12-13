@@ -141,13 +141,15 @@ function fmtClock(minutes: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function clampSimClock(startMin: number, endMin: number): { start: string; end: string } {
+function clampSimClock(startMin: number, endMin: number, slotIndex = 0): { start: string; end: string } {
   // Simulation window runs 17:00 (1020) -> 03:00 (180 + 1440 = 1620)
   let s = startMin < 300 ? startMin + 1440 : startMin;
   let e = endMin <= startMin ? endMin + 1440 : endMin;
-  if (e < 1020) {
-    s += 1440;
-    e += 1440;
+  const dur = Math.max(45, Math.min(120, e - s));
+  // Afternoon optimizer slots (< 18:30) map to realistic evening prime-time slots (19:30+)
+  if (s < 18 * 60 + 30) {
+    s = 19 * 60 + 30 + (slotIndex % 4) * 60;
+    e = s + dur;
   }
   s = Math.max(1020, Math.min(1560, s));
   e = Math.max(s + 30, Math.min(1620, e));
@@ -197,7 +199,7 @@ function buildLineupFromIteration(
       const stageId = mapStageToNibiru(rawStage, stageMap);
       const startMin = Number(slot.start_minute ?? 1200 + idx * 55);
       const endMin = Number(slot.end_minute ?? startMin + 55);
-      const { start, end } = clampSimClock(startMin, endMin);
+      const { start, end } = clampSimClock(startMin, endMin, idx);
       const ex =
         explanationByArtist.get(String(slot.performance_id ?? '')) ??
         explanationByArtist.get(String(slot.artist_id ?? ''));
@@ -337,11 +339,11 @@ export function DigitalTwinTab({
       }
       useStore.setState({ lineup: target.lineup, lineupDirty: true });
       void runSimulation({ lineup: target.lineup });
-      // Jump playhead to the first synced performance so crowd immediately flocks to the stages
+      // Jump playhead to mid-set of the first synced performance so crowd is actively on-site
       const first = target.lineup.performances[0];
       if (first) {
         const startMin = useStore.getState().activeSim()?.startMinute ?? 17 * 60;
-        const step = Math.max(0, relStep(first.start, startMin) + 15);
+        const step = Math.max(30, relStep(first.start, startMin) + 25);
         useStore.getState().setTime(step);
       }
     },

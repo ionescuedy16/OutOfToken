@@ -375,7 +375,7 @@ export function EditStackDrawer({
               Clear Memory
             </button>
           ) : (
-            <span className="text-[11px] text-[#8A8983]">Dept Admin (read-only)</span>
+            <span className="text-[11px] text-[#8A8983]">Admin Departament (read-only)</span>
           )}
           <div className="flex items-center gap-2">
             <button

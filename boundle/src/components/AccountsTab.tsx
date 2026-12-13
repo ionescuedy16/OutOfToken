@@ -174,9 +174,9 @@ export function AccountsTab({
       (draft.role === 'departmentAdmin' && draft.department !== (acc.department ?? ''));
     const roleSubtitle =
       acc.role === 'admin'
-        ? 'Admin · Toate departamentele'
+        ? 'Admin General · Toate departamentele'
         : acc.role === 'departmentAdmin'
-          ? `Dept Admin · ${acc.department}`
+          ? `Admin Departament · ${acc.department}`
           : 'Membru';
 
     return (
@@ -224,8 +224,8 @@ export function AccountsTab({
             }
             className="rounded-xl border border-[#DFDED7] bg-[#FAFAF7] px-2.5 py-1.5 text-xs font-medium text-[#141414] focus:border-[#141414] focus:outline-none"
           >
-            <option value="admin">Admin</option>
-            <option value="departmentAdmin">Dept Admin</option>
+            <option value="admin">Admin General</option>
+            <option value="departmentAdmin">Admin Departament</option>
             <option value="member">Membru</option>
           </select>
 
@@ -285,7 +285,7 @@ export function AccountsTab({
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-[#62625E]">
-            Workspace activ: <strong>{workspaceName}</strong> · {admins.length} Admin · {deptAdmins.length} Dept Admin · {members.length} Membri
+            Workspace activ: <strong>{workspaceName}</strong> · {admins.length} Admin General · {deptAdmins.length} Admin Departament · {members.length} Membri
           </p>
         </div>
       </div>
@@ -396,20 +396,20 @@ export function AccountsTab({
         <div className="space-y-5">
           <div className="space-y-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A8983]">
-              Admin ({admins.length})
+              Admin General ({admins.length})
             </h3>
             <div className="space-y-2">{admins.map(renderAccountCard)}</div>
           </div>
 
           <div className="space-y-2">
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#8A8983]">
-              Admini de Departament ({deptAdmins.length})
+              Admin Departament ({deptAdmins.length})
             </h3>
             <div className="space-y-2">
               {deptAdmins.length > 0 ? (
                 deptAdmins.map(renderAccountCard)
               ) : (
-                <p className="text-xs text-[#8A8983]">Niciun admin de departament încă.</p>
+                <p className="text-xs text-[#8A8983]">Niciun admin departament încă.</p>
               )}
             </div>
           </div>

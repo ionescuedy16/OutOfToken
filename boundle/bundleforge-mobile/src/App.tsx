@@ -624,11 +624,11 @@ export function App() {
             </div>
             <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#F4F3EE] px-2 py-0.5 text-[10.5px] font-semibold text-[#52524E]">
               {currentUser.role === 'admin' ? (
-                'Admin'
+                'Admin General'
               ) : currentUser.role === 'departmentAdmin' ? (
                 <>
                   <Shield className="h-3 w-3" />
-                  {currentUser.department}
+                  Admin Departament · {currentUser.department}
                 </>
               ) : (
                 'Membru'

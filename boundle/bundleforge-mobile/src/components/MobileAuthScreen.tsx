@@ -26,21 +26,21 @@ interface MobileAuthScreenProps {
 
 const DEMO_ACCOUNTS = [
   {
-    label: 'Admin',
+    label: 'Admin General',
     detail: 'Toate dep. & invitații',
     email: 'admin@boundle.io',
     password: 'admin123',
     icon: Shield,
   },
   {
-    label: 'Dept · Marketing',
+    label: 'Admin Departament · Marketing',
     detail: 'Marketing + Other',
     email: 'marketing@boundle.io',
     password: 'dept123',
     icon: Shield,
   },
   {
-    label: 'Dept · Product',
+    label: 'Admin Departament · Product',
     detail: 'Product & Tech + Other',
     email: 'product@boundle.io',
     password: 'dept123',

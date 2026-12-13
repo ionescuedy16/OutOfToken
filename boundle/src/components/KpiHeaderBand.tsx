@@ -55,9 +55,9 @@ export function KpiHeaderBand({
 
   const userRoleTag =
     activeUser.role === 'admin'
-      ? 'Admin'
+      ? 'Admin General'
       : activeUser.role === 'departmentAdmin'
-        ? `Dept Admin · ${activeUser.department}`
+        ? `Admin Departament · ${activeUser.department}`
         : 'Membru';
 
   const isExpanded = searchOpen || searchQuery.length > 0;

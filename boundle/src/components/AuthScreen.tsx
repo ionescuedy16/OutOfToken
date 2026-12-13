@@ -27,22 +27,22 @@ interface AuthScreenProps {
 
 const DEMO_ACCOUNTS = [
   {
-    label: 'Admin',
+    label: 'Admin General',
     detail: 'All departments & roles',
     email: 'admin@boundle.io',
     password: 'admin123',
     icon: Shield,
   },
   {
-    label: 'Dept Admin · Marketing',
-    detail: 'Marketing only',
+    label: 'Admin Departament · Marketing',
+    detail: 'Marketing + Other',
     email: 'marketing@boundle.io',
     password: 'dept123',
     icon: Shield,
   },
   {
-    label: 'Dept Admin · Product & Tech',
-    detail: 'Product & Tech only',
+    label: 'Admin Departament · Product & Tech',
+    detail: 'Product & Tech + Other',
     email: 'product@boundle.io',
     password: 'dept123',
     icon: Shield,

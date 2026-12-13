@@ -214,7 +214,7 @@ export function StatisticsTab({
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-[#62625E]">
-            Vizibil exclusiv pentru Admin Suprem și Admini de Departament.
+            Vizibil exclusiv pentru Admin General și Admin Departament.
           </p>
         </div>
 
